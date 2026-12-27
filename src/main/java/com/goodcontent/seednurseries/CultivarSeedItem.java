@@ -79,28 +79,47 @@ public final class CultivarSeedItem extends Item {
             context.getHand(), new net.minecraft.world.item.ItemStack(nativeItem),
             new net.minecraft.world.phys.BlockHitResult(context.getClickLocation(), context.getClickedFace(),
                 context.getClickedPos(), context.isInside()));
-        var item = nativeItem instanceof net.minecraft.world.item.BlockItem blockItem && blockItem.getBlock() == block
-            ? blockItem : new net.minecraft.world.item.BlockItem(block, new Properties());
-        if (cultivar != null && cultivar.placementAdapter().equals("water-flowerbed")) {
-            // Helvola's native pad item places zero flowers. A cultivar seed instead starts
-            // the pad with exactly one bloom; subsequent native flower additions stay native.
-            item = new net.minecraft.world.item.BlockItem(block, new Properties()) {
-                @Override protected BlockState getPlacementState(net.minecraft.world.item.context.BlockPlaceContext context) {
-                    var state = super.getPlacementState(context);
-                    if (state == null) return null;
-                    for (var property : state.getProperties()) {
-                        if (property instanceof net.minecraft.world.level.block.state.properties.IntegerProperty amount
-                                && amount.getName().equals("water_flower_amount")) return state.setValue(amount, 1);
-                    }
-                    return state;
-                }
-            };
-        }
-        var result = item.place(placement);
+        boolean flowerbed = cultivar != null && cultivar.placementAdapter().equals("water-flowerbed");
+        var result = !flowerbed && nativeItem instanceof net.minecraft.world.item.BlockItem item && item.getBlock() == block
+                ? item.place(placement) : placeSurrogate(placement, block, flowerbed);
         if (result.consumesAction() && !context.getLevel().isClientSide()) {
             if (context.getPlayer() == null || !context.getPlayer().getAbilities().instabuild) context.getItemInHand().shrink(1);
         }
         return result;
+    }
+
+    // Unregistered BlockItems cannot be constructed after Forge freezes the item registry.
+    // Stay inside the original seed's ItemStack.useOn transaction for Forge veto and rollback.
+    private static InteractionResult placeSurrogate(net.minecraft.world.item.context.BlockPlaceContext placement,
+                                                     Block block, boolean flowerbed) {
+        var level = placement.getLevel();
+        var pos = placement.getClickedPos();
+        var player = placement.getPlayer();
+        if (!block.isEnabled(level.enabledFeatures()) || !placement.canPlace()) return InteractionResult.FAIL;
+        var state = block.getStateForPlacement(placement);
+        if (state == null) return InteractionResult.FAIL;
+        if (flowerbed) {
+            for (var property : state.getProperties()) {
+                if (property instanceof net.minecraft.world.level.block.state.properties.IntegerProperty amount
+                        && amount.getName().equals("water_flower_amount")) state = state.setValue(amount, 1);
+            }
+        }
+        var collision = player == null ? net.minecraft.world.phys.shapes.CollisionContext.empty()
+                : net.minecraft.world.phys.shapes.CollisionContext.of(player);
+        if (!state.canSurvive(level, pos) || !level.isUnobstructed(state, pos, collision)
+                || !level.setBlock(pos, state, Block.UPDATE_ALL_IMMEDIATE)) return InteractionResult.FAIL;
+        var placed = level.getBlockState(pos);
+        if (placed.is(block)) {
+            block.setPlacedBy(level, pos, placed, player, placement.getItemInHand());
+            if (player instanceof net.minecraft.server.level.ServerPlayer serverPlayer)
+                net.minecraft.advancements.CriteriaTriggers.PLACED_BLOCK.trigger(serverPlayer, pos, placement.getItemInHand());
+        }
+        var sound = placed.getSoundType(level, pos, player);
+        level.playSound(player, pos, sound.getPlaceSound(), net.minecraft.sounds.SoundSource.BLOCKS,
+                (sound.getVolume() + 1F) / 2F, sound.getPitch() * 0.8F);
+        level.gameEvent(net.minecraft.world.level.gameevent.GameEvent.BLOCK_PLACE, pos,
+                net.minecraft.world.level.gameevent.GameEvent.Context.of(player, placed));
+        return InteractionResult.sidedSuccess(level.isClientSide());
     }
 
     @Override public InteractionResult useOn(UseOnContext context) {
