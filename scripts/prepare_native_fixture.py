@@ -60,26 +60,32 @@ def prepare(run, base=BASE, template=TEMPLATE):
     run, config, receipt = paths(run, base)
     if ordinary(run / "world", directory=True).exists():
         raise ValueError("Refusing an existing native world")
+    properties = ordinary(run / "server.properties")
     content = ordinary(template).read_bytes()
     parsed = tomllib.loads(content.decode())
     if sha(content) != TEMPLATE_SHA or len(parsed) != 9 or sum(map(len, parsed.values())) != 65:
         raise ValueError("Reviewed complete Bumblezone defaults changed")
     if receipt.exists():
-        verify(run, base)
+        verify(run, base, prelaunch=True)
         return json.loads(receipt.read_text())
-    properties = ordinary(run / "server.properties")
     seeded_properties = seed(properties, PROPERTIES)
     seeded_config = seed(config, content)
     record = {"schema": "bc.crops.native_fixture_setup.v1", "run": str(run),
               "template_sha256": TEMPLATE_SHA, "general_sha256": sha(config.read_bytes()),
-              "seeded_properties": seeded_properties, "seeded_general": seeded_config}
+              "properties_sha256": sha(properties.read_bytes()), "seeded_properties": seeded_properties, "seeded_general": seeded_config}
     seed(receipt, (json.dumps(record, sort_keys=True, indent=2) + "\n").encode())
     return record
 
 
-def verify(run, base=BASE):
+def verify(run, base=BASE, *, prelaunch=False):
     run, config, receipt = paths(run, base)
     record = json.loads(receipt.read_text())
+    # The dedicated server can add default keys on startup. Bind the exact prepared
+    # file on prelaunch retries; don't mistake a native postlaunch save for a retry.
+    if prelaunch:
+        properties = ordinary(run / "server.properties")
+        if not properties.is_file() or sha(properties.read_bytes()) != record.get("properties_sha256"):
+            raise ValueError("Missing or changed native server.properties after first-launch preparation")
     if (record.get("schema") != "bc.crops.native_fixture_setup.v1" or record.get("run") != str(run)
             or record.get("template_sha256") != TEMPLATE_SHA
             or sha(config.read_bytes()) != record.get("general_sha256")):

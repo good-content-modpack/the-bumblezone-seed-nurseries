@@ -53,6 +53,20 @@ public final class NurseryFinalizationGameTests {
                             && dimension.toString().equals(drops.get(0).getTag().getString(CultivarPlantings.ORIGIN)),
                     "Planting rewards must carry Bumblezone origin");
         }
+        var first = nurseries.get(0);
+        var blockEntity = (LivingPollenNurseryBlockEntity) chunk.getBlockEntity(first);
+        var original = blockEntity.saveWithoutMetadata();
+        for (net.minecraft.nbt.Tag bad : java.util.List.of(net.minecraft.nbt.IntTag.valueOf(1),
+                net.minecraft.nbt.StringTag.valueOf("bad seed"), net.minecraft.nbt.StringTag.valueOf("missing_provider:rare_seed"))) {
+            var altered = original.copy(); altered.put("Seed", bad);
+            blockEntity.load(altered);
+            var preview = new LivingPollenNurseryBlockEntity(first, chunk.getBlockState(first));
+            preview.handleUpdateTag(blockEntity.getUpdateTag());
+            helper.assertTrue(preview.seedStack(1).isEmpty() && Block.getDrops(chunk.getBlockState(first), level, first, blockEntity).isEmpty()
+                    && preview.saveWithoutMetadata().get("Seed").equals(bad), "Unreadable or missing seed skips render/drop but retains raw data");
+        }
+        blockEntity.load(original);
+        helper.assertTrue(blockEntity.seedStack(4).getCount() == 4, "Reloading a valid saved seed restores normal rewards");
         helper.assertTrue(CultivarFinalizationData.get(level).contains(chunk.getPos().toLong()), "Finalization must persist its chunk key");
         CultivarChunkFinalizer.onChunkLoad(new ChunkEvent.Load(chunk, true));
         helper.assertTrue(sites.stream().filter(pos -> chunk.getBlockState(pos).is(BumblezoneCultivars.LIVING_POLLEN_NURSERY.get())).toList().equals(nurseries),

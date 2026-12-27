@@ -57,6 +57,5 @@ public final class BumblezoneCultivars {
         MinecraftForge.EVENT_BUS.register(CultivarChunkFinalizer.class);
         MinecraftForge.EVENT_BUS.register(RootminEcologyHandler.class);
         MinecraftForge.EVENT_BUS.register(EdiblePlantingBlocker.class);
-        MinecraftForge.EVENT_BUS.register(SeedTradeBlocker.class);
     }
 }

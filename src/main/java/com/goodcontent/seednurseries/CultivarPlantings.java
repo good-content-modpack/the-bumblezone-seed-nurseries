@@ -7,14 +7,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraftforge.event.level.BlockEvent;
-import net.minecraftforge.eventbus.api.SubscribeEvent;
-import net.minecraftforge.fml.common.Mod;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.registries.ForgeRegistries;
 import java.util.*;
 
 /** Persistent provenance belongs to the planted operation, independently of nearby players. */
-@Mod.EventBusSubscriber(modid=BumblezoneCultivars.MOD_ID)
 public final class CultivarPlantings extends SavedData {
  static final String ORIGIN="BumblezoneCultivarOrigin";
  record Planting(UUID owner,String cultivar,UUID operation){}
@@ -24,8 +22,10 @@ public final class CultivarPlantings extends SavedData {
  @Override public CompoundTag save(CompoundTag root){var rows=new ListTag();plantings.forEach((pos,plant)->{var row=new CompoundTag();row.putLong("pos",pos);row.putUUID("owner",plant.owner());row.putString("cultivar",plant.cultivar());row.putUUID("operation",plant.operation());rows.add(row);});root.put("plants",rows);return root;}
  public static void source(ItemStack seed,String dimension){if(dimension.equals("the_bumblezone:the_bumblezone"))seed.getOrCreateTag().putString(ORIGIN,dimension);}
  public static void planted(ServerPlayer player,BlockPos pos,BlockState state,ItemStack seed){
-  // Multipart alias callbacks must not replace/credit provenance once per segment.
-  if(com.goodcontent.seednurseries.api.CultivarAcquisition.aliasHarvestPosition(state,pos).filter(part->!part.primary()).isPresent())return;
+  // Multipart placement snapshots must not replace/credit provenance once per segment.
+  if(state.hasProperty(BlockStateProperties.DOUBLE_BLOCK_HALF)
+    && state.getValue(BlockStateProperties.DOUBLE_BLOCK_HALF)==DoubleBlockHalf.UPPER
+    || com.goodcontent.seednurseries.api.CultivarAcquisition.aliasHarvestPosition(state,pos).filter(part->!part.primary()).isPresent())return;
   var existing=get(player.serverLevel());if(existing.plantings.remove(pos.asLong())!=null)existing.setDirty();
   if(player.isCreative()||player.isSpectator()||player.level().dimension()!=Level.OVERWORLD)return;
   var cultivar=CultivarCatalog.byPlant(state.getBlock());
@@ -36,8 +36,12 @@ public final class CultivarPlantings extends SavedData {
   if(log.enabled("planting"))com.goodcontent.seednurseries.diagnostics.FeatureObservation.planting(log,
    ()->com.goodcontent.seednurseries.diagnostics.RuntimeDiagnostics.context(player.level()),planting.operation(),planting.cultivar());
  }
- @SubscribeEvent public static void placed(BlockEvent.EntityPlaceEvent event){if(event.getEntity() instanceof ServerPlayer player){var main=player.getMainHandItem();var seed=main.getTag()!=null&&main.getTag().contains(ORIGIN)?main:player.getOffhandItem();planted(player,event.getPos(),event.getPlacedBlock(),seed);}}
- static Planting lookup(ServerLevel level,BlockPos pos,BlockState state){var cultivar=CultivarCatalog.byPlant(state.getBlock());var data=get(level);var planting=data.plantings.get(pos.asLong());if(planting!=null&&(cultivar==null||!cultivar.id().equals(planting.cultivar()))){data.plantings.remove(pos.asLong());data.setDirty();return null;}return planting;}
+ static Planting lookup(ServerLevel level,BlockPos pos,BlockState state){
+  var cultivar=CultivarCatalog.byPlant(state.getBlock());
+  var planting=get(level).plantings.get(pos.asLong());
+  // Loot contexts may describe hypothetical states. Only committed paths own mutation.
+  return planting!=null && cultivar!=null && cultivar.id().equals(planting.cultivar()) ? planting : null;
+ }
  static void harvested(ServerLevel level,BlockPos pos,Planting expected){
   var data=get(level);boolean removed=data.plantings.remove(pos.asLong(),expected);
   if(removed){data.setDirty();net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new com.goodcontent.seednurseries.api.event.CultivarHarvestEvent(level,expected.owner(),pos,expected.cultivar(),expected.operation()));}

@@ -38,13 +38,18 @@ public final class RootminEcologyHandler {
         BlockPos spawnPos = BlockPos.containing(entity.getX(), entity.getY(), entity.getZ());
         int variant = RootminEcologyPolicy.variant(level.getSeed(), level.dimension().location(), spawnPos);
         AttributeInstance speed = rootmin.getAttribute(Attributes.MOVEMENT_SPEED);
-        if (speed == null) return;
-
-        speed.addPermanentModifier(new AttributeModifier(SPEED_MODIFIER_ID,
-                "Bumblezone Rootmin ecology profile", RootminEcologyPolicy.movementSpeedModifier(variant),
-                AttributeModifier.Operation.MULTIPLY_BASE));
+        if (speed == null || !installSpeed(speed, RootminEcologyPolicy.movementSpeedModifier(variant))) return;
         Block flower = ForgeRegistries.BLOCKS.getValue(RootminEcologyPolicy.flower(variant));
         if (flower != null) ((RootminEcologyAccess) rootmin).bc$setFlowerBlock(flower.defaultBlockState());
         persistent.putInt(PROFILE_KEY, variant);
+    }
+
+    static boolean installSpeed(AttributeInstance speed, double amount) {
+        // Copied or partial entity data can contain the modifier without its ForgeData marker.
+        // Preserve that entity's existing speed and flower instead of reassigning the profile.
+        if (speed.getModifier(SPEED_MODIFIER_ID) != null) return false;
+        speed.addPermanentModifier(new AttributeModifier(SPEED_MODIFIER_ID,
+                "Bumblezone Rootmin ecology profile", amount, AttributeModifier.Operation.MULTIPLY_BASE));
+        return true;
     }
 }

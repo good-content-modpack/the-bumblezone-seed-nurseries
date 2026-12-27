@@ -7,13 +7,10 @@ import net.minecraft.client.renderer.blockentity.BlockEntityRenderer;
 import net.minecraft.client.renderer.blockentity.BlockEntityRendererProvider;
 import net.minecraft.client.renderer.blockentity.BlockEntityRenderers;
 import net.minecraft.world.item.ItemDisplayContext;
-import net.minecraft.world.item.ItemStack;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.api.distmarker.OnlyIn;
 import net.minecraftforge.client.event.EntityRenderersEvent;
 import net.minecraftforge.client.event.RegisterColorHandlersEvent;
-import net.minecraftforge.registries.ForgeRegistries;
-import net.minecraft.resources.ResourceLocation;
 
 @OnlyIn(Dist.CLIENT)
 public final class CultivarClient {
@@ -28,10 +25,10 @@ public final class CultivarClient {
     private static final class NurseryRenderer implements BlockEntityRenderer<LivingPollenNurseryBlockEntity> {
         private NurseryRenderer(BlockEntityRendererProvider.Context context) {}
         @Override public void render(LivingPollenNurseryBlockEntity nursery, float partialTicks, PoseStack pose, MultiBufferSource buffers, int light, int overlay) {
-            var item = ForgeRegistries.ITEMS.getValue(new ResourceLocation(nursery.seedId()));
-            if (item == null) return;
+            var stack = nursery.seedStack(1);
+            if (stack.isEmpty()) return;
             pose.pushPose(); pose.translate(0.5, 0.62, 0.5); pose.scale(0.65F, 0.65F, 0.65F);
-            Minecraft.getInstance().getItemRenderer().renderStatic(new ItemStack(item), ItemDisplayContext.FIXED, light, overlay, pose, buffers, nursery.getLevel(), 0);
+            Minecraft.getInstance().getItemRenderer().renderStatic(stack, ItemDisplayContext.FIXED, light, overlay, pose, buffers, nursery.getLevel(), 0);
             pose.popPose();
         }
     }

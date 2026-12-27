@@ -63,6 +63,29 @@ class NativeFixtureTest(unittest.TestCase):
             self.prepare()
         self.assertEqual(list(elsewhere.iterdir()), [])
 
+    def test_retry_requires_the_same_ordinary_server_properties(self):
+        record = self.prepare()
+        properties = self.run / 'server.properties'
+        original = properties.read_bytes()
+        receipt = self.run / 'native-fixture-setup.json'
+        receipt_bytes = receipt.read_bytes()
+        elsewhere = Path(self.tmp.name) / 'elsewhere.properties'
+        elsewhere.write_bytes(original)
+        properties.unlink()
+        with self.assertRaisesRegex(ValueError, 'Missing or changed native server.properties'):
+            self.prepare()
+        properties.symlink_to(elsewhere)
+        with self.assertRaisesRegex(ValueError, 'Symlink native fixture path'):
+            self.prepare()
+        self.assertEqual(elsewhere.read_bytes(), original)
+        properties.unlink()
+        properties.write_bytes(b'level-name=another-save\n')
+        with self.assertRaisesRegex(ValueError, 'Missing or changed native server.properties'):
+            self.prepare()
+        self.assertEqual(receipt.read_bytes(), receipt_bytes)
+        properties.write_bytes(original)
+        self.assertEqual(self.prepare(), record)
+
     def test_existing_world_is_never_reused(self):
         (self.run / 'world').mkdir(parents=True)
         with self.assertRaises(ValueError):
