@@ -20,7 +20,10 @@ def nativeRun = minecraft.runs.getByName('gameTestServer')
 def value = providers.gradleProperty('cropsCanonicalDataManifest').orNull
 if (value != null && value.trim().isEmpty()) throw new GradleException('Empty canonical manifest is invalid')
 def token = new File(nativeRun.workingDirectory).name
-def snapshot = value != null ? file(value).canonicalFile : file('.native-fixture-inputs/' + token + '/manifest.json').canonicalFile
+// Preserve exact ancestry for the verifier to reject redirected paths, never canonicalize it away.
+def provided = value == null ? null : new File(value)
+def snapshot = provided == null ? file('.native-fixture-inputs/' + token + '/manifest.json') :
+    provided.isAbsolute() ? provided : new File(projectDir, value)
 def descriptor = null
 nativeRun.mods.getByName('seed_nurseries').source(fixture)
 nativeRun.args('--mixin', 'bc_crops_native_canonical.mixins.json')
@@ -58,10 +61,11 @@ tasks.register('prepareCanonicalDataSnapshot') {
     dependsOn('verifyCanonicalDataRunConfigGuard')
     // Intentionally no reusable task outputs: a fresh immutable snapshot is required per native UUID.
     doLast {
+        def localBindings = project.ext.bcCanonicalSdkRoles()
         if (value == null) {
             def root = providers.environmentVariable('BC_CANONICAL_PACK_ROOT').orNull
             if (!root?.trim()) throw new GradleException('Required canonical native inputs missing: BC_CANONICAL_PACK_ROOT')
-            def sdkBindings = groovy.json.JsonOutput.toJson(project.ext.bcCanonicalSdkRoles()).getBytes('UTF-8')
+            def sdkBindings = groovy.json.JsonOutput.toJson(localBindings).getBytes('UTF-8')
             project.exec {
                 standardInput = new ByteArrayInputStream(sdkBindings)
                 commandLine('python3', '-B', 'scripts/prepare-native-canonical-data.py',
@@ -71,7 +75,11 @@ tasks.register('prepareCanonicalDataSnapshot') {
         }
         if (!snapshot.isFile()) throw new GradleException('Required canonical snapshot was not prepared')
         verifySnapshot()
-        descriptor = new groovy.json.JsonSlurper().parse(snapshot)
+        def parser = new groovy.json.JsonSlurper()
+        descriptor = parser.parse(snapshot)
+        def recorded = parser.parse(new File(snapshot.parentFile,'sdk-bindings.json'))
+        if (recorded != localBindings)
+            throw new GradleException('Canonical manifest SDK binding is not the locally resolved fixture SDK')
         if (descriptor.schema != 'bc.crops_canonical_snapshot.v2' || descriptor.attempt != token || descriptor.global_index_projected != true)
             throw new GradleException('Canonical snapshot UUID/schema/projection drift')
         nativeRun.property('bc.crops.canonical.manifest.sha256', java.security.MessageDigest.getInstance('SHA-256').digest(snapshot.bytes).encodeHex().toString())

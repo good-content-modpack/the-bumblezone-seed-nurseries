@@ -4,13 +4,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** Bounded scalars only. Every row needs an original registered selection AND original root return. */
+/** Bounded original decode witnesses; weak identities never retain native modifiers after failure. */
 public final class CodecDispatchLedger {
-    private record Row(String id, String codec, String digest, String body) {}
+    private record Row(String id, String codec, String digest, String body, java.lang.ref.WeakReference<Object> identity) {}
     private static final class Frame {
         List<String> ids;
         final List<Row> rows = new ArrayList<>();
         String id, codec, digest, body;
+        java.lang.ref.WeakReference<Object> identity;
         int selected, returned;
         boolean parsing;
     }
@@ -38,7 +39,7 @@ public final class CodecDispatchLedger {
                 || codec == null || codec.isBlank() || codec.length() > 160 || digest == null || digest.length() != 64) {
             fail("ROW_INPUT_ORDER"); return;
         }
-        f.id = id; f.codec = codec; f.digest = digest; f.body = null;
+        f.id = id; f.codec = codec; f.digest = digest; f.body = null; f.identity = null;
         f.selected = f.returned = 0; f.parsing = true;
     }
     public void selected(boolean originalRegisteredIdentity, boolean fullSuccess, String key) {
@@ -47,26 +48,29 @@ public final class CodecDispatchLedger {
         if (!originalRegisteredIdentity || !fullSuccess || !Objects.equals(f.codec, key) || ++f.selected != 1)
             fail("REGISTERED_IDENTITY");
     }
-    public void returned(boolean exactRootAndOps, boolean fullSuccess, String digest, String body) {
+    public void returned(boolean exactRootAndOps, boolean fullSuccess, String digest, Object body) {
         Frame f = current.get();
         if (!active()) { fail("NO_ACTIVE_ROOT"); return; }
-        if (!exactRootAndOps || !fullSuccess || !Objects.equals(f.digest, digest) || body == null
-                || body.length() > 256 || f.selected != 1 || ++f.returned != 1) fail("ORIGINAL_ROOT_RETURN");
-        f.body = body;
+        String implementation = body == null ? null : body.getClass().getName();
+        if (!exactRootAndOps || !fullSuccess || !Objects.equals(f.digest, digest) || implementation == null
+                || implementation.length() > 256 || f.selected != 1 || ++f.returned != 1) fail("ORIGINAL_ROOT_RETURN");
+        f.body = implementation;
+        f.identity = new java.lang.ref.WeakReference<>(body);
     }
     public void after(String id) {
         Frame f = current.get();
         if (!active() || !Objects.equals(f.id, id) || f.selected != 1 || f.returned != 1) {
             fail("INCOMPLETE_ROW"); return;
         }
-        f.rows.add(new Row(f.id, f.codec, f.digest, f.body)); f.parsing = false;
+        f.rows.add(new Row(f.id, f.codec, f.digest, f.body, f.identity)); f.parsing = false;
     }
-    public void requireLoaded(int ordinal, String id, String codec, String digest, String implementation) {
+    public void requireLoaded(int ordinal, String id, String codec, String digest, Object loaded) {
         Frame f = current.get();
         if (fault != null || f == null || f.parsing || f.rows.size() != f.ids.size() || ordinal < 0 || ordinal >= f.ids.size())
             throw new IllegalStateException("Incomplete original codec proof: " + fault);
         Row row = f.rows.get(ordinal);
-        if (!row.equals(new Row(id, codec, digest, implementation)))
+        if (!row.id.equals(id) || !row.codec.equals(codec) || !row.digest.equals(digest)
+                || loaded == null || !row.body.equals(loaded.getClass().getName()) || row.identity.get() != loaded)
             throw new IllegalStateException("Original codec input/body/order differs at " + ordinal + ": " + id);
     }
     public void end() { current.remove(); owner = null; }

@@ -16,6 +16,13 @@ import java.util.Set;
 public final class NativeCultivarAliases {
     private NativeCultivarAliases() {}
     private static ResourceLocation kc(String path) { return new ResourceLocation("kaleidoscope_cookery", path); }
+    static boolean providersPresent(boolean kc, boolean fd) { return kc && fd; }
+
+    static void verifyNativeRegistry() {
+        if (!ForgeRegistries.BLOCKS.containsKey(kc("rice_crop"))) throw new IllegalStateException("Missing pinned KC rice crop");
+        riceLocation(ForgeRegistries.BLOCKS.getValue(kc("rice_crop")).defaultBlockState());
+    }
+
     public static void register() {
         if (CultivarAcquisition.apiVersion() != 1) throw new IllegalStateException("Unsupported cultivar alias API");
         CultivarAcquisition.register(new ResourceLocation(BumblezoneCultivars.MOD_ID, "kaleidoscope_crops"), List.of(
@@ -27,12 +34,21 @@ public final class NativeCultivarAliases {
     private static CultivarAcquisition.HarvestPosition riceAnchor(BlockState state, BlockPos position) {
         if (!kc("rice_crop").equals(ForgeRegistries.BLOCKS.getKey(state.getBlock())))
             throw new IllegalStateException("Rice LOCATION adapter received another crop");
+        int value = state.getValue(riceLocation(state));
+        return new CultivarAcquisition.HarvestPosition(position.below(value), value == 0);
+    }
+
+    private static IntegerProperty riceLocation(BlockState state) {
         IntegerProperty location = state.getProperties().stream().filter(property -> property instanceof IntegerProperty
                 && property.getName().equals("location")).map(property -> (IntegerProperty) property).findFirst()
                 .orElseThrow(() -> new IllegalStateException("Missing pinned KC rice LOCATION"));
-        int value = state.getValue(location);
-        if (value < 0 || value > 2) throw new IllegalStateException("Pinned KC rice changed its three locations");
-        return new CultivarAcquisition.HarvestPosition(position.below(value), value == 0);
+        if (!validRiceLocations(location.getPossibleValues()))
+            throw new IllegalStateException("Pinned KC rice LOCATION must be exactly {0,1,2}: " + location.getPossibleValues());
+        return location;
+    }
+
+    static boolean validRiceLocations(java.util.Collection<Integer> values) {
+        return values.size() == 3 && values.containsAll(Set.of(0, 1, 2));
     }
     /** Called only for an actual native NEW output, not inventory, old-world, or refund repair. */
     public static ItemStack newOutput(Level level, ItemStack nativeOutput) {

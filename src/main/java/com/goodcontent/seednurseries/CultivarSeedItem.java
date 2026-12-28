@@ -128,6 +128,10 @@ public final class CultivarSeedItem extends Item {
         if (block == null) return InteractionResult.FAIL;
         if (flower) return plantFlower(context, block);
         var pos = context.getClickedPos().relative(context.getClickedFace());
+        if (plant.equals(new ResourceLocation("minecraft", "kelp"))) {
+            var fluid = context.getLevel().getFluidState(pos);
+            if (!CultivarColumns.kelpWater(fluid.is(net.minecraft.tags.FluidTags.WATER), fluid.isSource())) return InteractionResult.FAIL;
+        }
         BlockState state = block.defaultBlockState();
         if (state.hasProperty(BlockStateProperties.HORIZONTAL_FACING)) {
             for (var direction : net.minecraft.core.Direction.Plane.HORIZONTAL) {

@@ -5,7 +5,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.saveddata.SavedData;
 
-/** Dimension-local record ensuring fresh-chunk origin processing runs exactly once. */
+/** Legacy dimension-local markers. New finalization follows the actual chunk. */
 final class CultivarFinalizationData extends SavedData {
     private static final String NAME = "seed_nurseries_finalized";
     private final LongOpenHashSet chunks = new LongOpenHashSet();
@@ -16,7 +16,7 @@ final class CultivarFinalizationData extends SavedData {
 
     static CultivarFinalizationData load(CompoundTag tag) {
         CultivarFinalizationData data = new CultivarFinalizationData();
-        data.chunks.addAll(LongOpenHashSet.of(tag.getLongArray("Chunks")));
+        for (long chunk : tag.getLongArray("Chunks")) data.chunks.add(chunk);
         return data;
     }
 

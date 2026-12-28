@@ -18,6 +18,15 @@ class CultivarCatalogContractTest {
         assertNull(CultivarCatalog.byPlant("minecraft:stone"));
     }
 
+    @Test void catalogPublicationCannotDesynchronizeTheIndexes() {
+        var entry = CultivarCatalog.bySeed("minecraft:wheat_seeds");
+        assertThrows(UnsupportedOperationException.class, () -> CultivarCatalog.ALL.clear());
+        assertThrows(UnsupportedOperationException.class, () -> entry.plantBlocks().clear());
+        assertThrows(UnsupportedOperationException.class, () -> entry.produce().clear());
+        assertThrows(UnsupportedOperationException.class, () -> entry.originDimensions().clear());
+        assertSame(entry, CultivarCatalog.byPlant("minecraft:wheat"));
+    }
+
     @Test void wildFruitNeverEntersNurseriesOrHarvestRefunds() {
         var moved = Set.of("apple_oak", "ancient_fruit", "sweet_berry", "sourceberry", "glow_berry",
                 "aether_blue_berry", "torchberry", "firethorn", "belladonna", "coffee", "melon", "chorus");

@@ -147,8 +147,12 @@ class CanonicalControls(unittest.TestCase):
                     z.writestr(name, json.dumps(dict(type='fixture:codec')))
             return output.getvalue()
         with patch.object(glm, 'REPO', directory), patch.object(glm, 'POLICY', policy):
-            for fault in ('none', 'missing', 'duplicate', 'wrong_owner', 'codec', 'unindexed'):
+            for fault in ('none', 'missing', 'duplicate', 'wrong_owner', 'codec', 'unindexed', 'unselected_reviewed_override'):
                 write('kubejs/'+name, dict(type='fixture:wrong' if fault == 'codec' else 'fixture:codec'))
+                if fault == 'unselected_reviewed_override':
+                    extra = glm.resource('outside:other')
+                    write('kubejs/'+extra,dict(type='fixture:codec'))
+                    write('gradle/native-canonical-data-files.json',dict(resources=[name,extra]))
                 ids = ['fixture:excluded'] + ([] if fault == 'unindexed' else [mid])
                 archives = [('archive://sdk.jar', jar(ids, fault not in ('missing', 'wrong_owner')))]
                 if fault in ('duplicate', 'wrong_owner'):
@@ -166,12 +170,13 @@ class CanonicalControls(unittest.TestCase):
     def test_fixed_226_72_77_53_policy_mutation_controls(self):
         model = json.loads(prepare.fixed_glm.POLICY.read_bytes())
         self.assertEqual(len(prepare.fixed_glm.validate_model(model)), 72)
-        for kind in ('drop', 'reorder', 'addition', 'raw5', 'sdk', 'definition', 'codec', 'omission'):
+        for kind in ('drop', 'reorder', 'addition', 'raw5', 'duplicate_raw', 'sdk', 'definition', 'codec', 'omission'):
             mutant = copy.deepcopy(model)
             if kind == 'drop': mutant['proposed_ordered_in_domain_ids'].pop()
             if kind == 'reorder': mutant['proposed_ordered_in_domain_ids'].reverse()
             if kind == 'addition': next(r for r in mutant['root_rows'] if r['decision'] == prepare.fixed_glm.OUT)['production_resource_owners'][0]['selected_sdk_candidate'] = True
             if kind == 'raw5': mutant['every_raw_sdk_id_excluded_by_root'].pop()
+            if kind == 'duplicate_raw': mutant['raw_sdk_rows'].append(mutant['raw_sdk_rows'][0].copy())
             if kind == 'sdk': mutant['selected_sdk_parent_hashes'].pop()
             if kind == 'definition': mutant['root_rows'][0]['effective_selected_definition'] = None
             if kind == 'codec': mutant['root_rows'][0]['primary_codec'] = None

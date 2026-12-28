@@ -12,4 +12,10 @@ public record CultivarDefinition(
     String placementAdapter,
     String propagationAnchor,
     List<String> originDimensions
-) {}
+) {
+    public CultivarDefinition {
+        plantBlocks = List.copyOf(plantBlocks);
+        produce = List.copyOf(produce);
+        originDimensions = List.copyOf(originDimensions);
+    }
+}

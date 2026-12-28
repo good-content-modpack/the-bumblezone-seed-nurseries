@@ -23,6 +23,12 @@ public final class CanonicalDataFixture {
     private static final String PACK_ID = CanonicalPackOrder.PACK_ID;
     private static final int MAX_BYTES = 2 * 1024 * 1024;
     private CanonicalDataFixture() {}
+    static byte[] encodeProof(JsonObject proof) {
+        byte[] bytes = proof.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        require(bytes.length <= MAX_BYTES, "Oversize canonical proof");
+        return bytes;
+    }
+
     private static void require(boolean valid, String message) {
         if (!valid) throw new IllegalStateException(message);
     }
@@ -191,7 +197,7 @@ public final class CanonicalDataFixture {
             var resource = resources.getResource(new ResourceLocation(path.substring(5, split), path.substring(split + 1))).orElseThrow();
             boolean origin = false;
             for (var id : expectedIds) origin |= id.getAsString().equals(resource.sourcePackId());
-            require(origin, "Original Ars data-owner differs");
+            require(origin && uniqueActiveOwner(resources,resource), "Original Ars data-owner differs or pack ID is ambiguous");
             try (var input = resource.open()) {
                 byte[] bytes = input.readNBytes(MAX_BYTES + 1);
                 require(bytes.length <= MAX_BYTES && sha(bytes).equals(row.get("sha256").getAsString()), "Original Ars definition differs");
@@ -200,6 +206,20 @@ public final class CanonicalDataFixture {
         }
         require(expected != null && expected.equals(original), "Original manager Ars JSON differs from effective admitted definition");
     }
+    private static boolean uniqueActiveOwner(net.minecraft.server.packs.resources.ResourceManager manager,
+                                             net.minecraft.server.packs.resources.Resource resource) {
+        var candidates = manager.listPacks().flatMap(CanonicalDataFixture::packAndChildren)
+                .filter(pack -> pack.packId().equals(resource.sourcePackId())).limit(2).toList();
+        return candidates.size() == 1 && candidates.get(0) == resource.source();
+    }
+
+    private static java.util.stream.Stream<net.minecraft.server.packs.PackResources> packAndChildren(
+            net.minecraft.server.packs.PackResources pack) {
+        if (pack instanceof net.minecraftforge.resource.DelegatingPackResources parent)
+            return java.util.stream.Stream.concat(java.util.stream.Stream.of(pack),parent.getChildren().stream().flatMap(CanonicalDataFixture::packAndChildren));
+        return java.util.stream.Stream.of(pack);
+    }
+
     /** Boundary-local only: native receiver/ResourceManager never enter stored state. */
     public static synchronized void atNativeApplyReturn(net.minecraftforge.common.loot.LootModifierManager manager,
             net.minecraft.server.packs.resources.ResourceManager resources) {
@@ -210,12 +230,15 @@ public final class CanonicalDataFixture {
             require(scalar.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 256 * 1024, "Scalar reload proof overflow");
             RELOAD_SCALAR_PROOFS.add(scalar);
         } catch (Exception error) {
-            scalarFailure = error.getClass().getSimpleName();
+            nativeApplyFailed(error);
             throw new IllegalStateException("Required native data proof failed at original apply RETURN", error);
-        } finally {
-            ArsDispatchProof.end();
         }
     }
+
+    public static synchronized void nativeApplyFailed(Throwable error) {
+        if (scalarFailure == null) scalarFailure = error.getClass().getSimpleName();
+    }
+
     private static synchronized JsonObject publishGlmScalars() {
         require(!published && scalarFailure == null && completedApplyReturns > 0 && completedApplyReturns <= 4
             && RELOAD_SCALAR_PROOFS.size() == completedApplyReturns, "Missing/incomplete/failed/duplicate reload proof");
@@ -257,7 +280,8 @@ public final class CanonicalDataFixture {
         require(ids.size() > 0 && ids.equals(projection.getAsJsonArray("ordered_ids")), "Mandatory GLM identity/order drift");
         var indexId = new ResourceLocation("forge", "loot_modifiers/global_loot_modifiers.json");
         var effectiveIndex = resources.getResource(indexId).orElseThrow();
-        require(PACK_ID.equals(effectiveIndex.sourcePackId()), "Transformed policy has wrong actual origin");
+        require(PACK_ID.equals(effectiveIndex.sourcePackId()) && uniqueActiveOwner(resources,effectiveIndex),
+                "Transformed policy has wrong or ambiguous actual origin");
         JsonObject index;
         try (var input = effectiveIndex.open()) {
             byte[] bytes = input.readNBytes(MAX_BYTES + 1);
@@ -307,7 +331,7 @@ public final class CanonicalDataFixture {
             boolean origin = false;
             String actualLastCompared = null;
             for (var candidate : expectedIds) origin |= candidate.getAsString().equals(actualLastCompared = resource.sourcePackId());
-            require(origin, origin ? "In-scope actual resource data-owner origin differs" : originFailureContext(i,
+            require(origin && uniqueActiveOwner(resources,resource), origin ? "Ambiguous active data owners use the same pack ID" : originFailureContext(i,
                 row.get("id").getAsString(), path, expectedIds.toString(),
                 actualLastCompared, data.get("attempt").getAsString(), completedApplyReturns));
             try (var input = resource.open()) {
@@ -322,6 +346,7 @@ public final class CanonicalDataFixture {
             item.addProperty("ordinal", i);
             item.addProperty("actualCodecRegistryKey", codecId.toString());
             item.addProperty("codecIdentityConfirmed", true);
+            item.addProperty("originalDecodedInstanceConfirmed", true);
             item.addProperty("instanceCodecIdentityChecked", !freshAccessor);
             item.addProperty("codecIdentityProofKind", "ORIGINAL_REGISTERED_DISPATCH_AND_ROOT_BODY");
             item.addProperty("effectiveSourcePackId", resource.sourcePackId());
@@ -362,7 +387,8 @@ public final class CanonicalDataFixture {
                     int split = path.indexOf('/', 5);
                     var id = new ResourceLocation(path.substring(5, split), path.substring(split + 1));
                     var resource = server.getResourceManager().getResource(id).orElseThrow();
-                    require(PACK_ID.equals(resource.sourcePackId()), "Canonical effective resource origin drift");
+                    require(PACK_ID.equals(resource.sourcePackId()) && uniqueActiveOwner(server.getResourceManager(),resource),
+                            "Canonical effective resource origin drift or active duplicate pack identity");
                     String expected = row.get("sha256").getAsString();
                     require(sha(read(snapshot.resolve(path))).equals(expected), "Snapshot byte drift");
                     require(sha(read(root.resolve(row.get("source").getAsString()))).equals(expected), "Root byte drift during startup");
@@ -379,6 +405,9 @@ public final class CanonicalDataFixture {
                 proof.addProperty("attempt", data.get("attempt").getAsString());
                 proof.addProperty("phase", "ServerStartingEvent_BEFORE_GAMETESTS");
                 proof.addProperty("globalIndexProjected", true);
+                proof.add("registeredRequiredTests", new Gson().toJsonTree(net.minecraft.gametest.framework.GameTestRegistry
+                        .getAllTestFunctions().stream().filter(net.minecraft.gametest.framework.TestFunction::isRequired)
+                        .map(net.minecraft.gametest.framework.TestFunction::getTestName).sorted().toList()));
                 proof.add("canonicalProviders", CanonicalCompatProviderProof.observe(event.getServer()));
                 proof.add("glmProjection", publishGlmScalars());
                 proof.add("selectedOrder", new Gson().toJsonTree(selected));
@@ -394,8 +423,7 @@ public final class CanonicalDataFixture {
                 proof.add("contextInputs", context);
                 proof.addProperty("scopeSha256", data.get("scope_sha256").getAsString());
                 Path output = Path.of(System.getProperty(PROPERTY + ".proof"));
-                byte[] bytes = new GsonBuilder().setPrettyPrinting().create().toJson(proof).getBytes(java.nio.charset.StandardCharsets.UTF_8);
-                require(bytes.length <= MAX_BYTES, "Oversize canonical proof");
+                byte[] bytes = encodeProof(proof);
                 Files.write(output, bytes, StandardOpenOption.CREATE_NEW);
             } catch (Exception e) { throw new IllegalStateException("Actual canonical ResourceManager proof failed", e); }
         }

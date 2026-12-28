@@ -47,8 +47,12 @@ public final class BumblezoneCultivars {
 
     public BumblezoneCultivars() {
         com.goodcontent.seednurseries.diagnostics.RuntimeDiagnostics.initialize();
-        if (net.minecraftforge.fml.ModList.get().isLoaded("kaleidoscope_cookery")) NativeCultivarAliases.register();
+        var loaded = net.minecraftforge.fml.ModList.get();
+        boolean nativeAliases = NativeCultivarAliases.providersPresent(loaded.isLoaded("kaleidoscope_cookery"), loaded.isLoaded("farmersdelight"));
+        if (nativeAliases) NativeCultivarAliases.register();
         IEventBus bus = FMLJavaModLoadingContext.get().getModEventBus();
+        if (nativeAliases) bus.addListener((net.minecraftforge.fml.event.lifecycle.FMLCommonSetupEvent event) ->
+                event.enqueueWork(NativeCultivarAliases::verifyNativeRegistry));
         ITEMS.register(bus); BLOCKS.register(bus); BLOCK_ENTITIES.register(bus); LOOT_MODIFIERS.register(bus);
         DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
             bus.addListener(CultivarClient::registerRenderers);

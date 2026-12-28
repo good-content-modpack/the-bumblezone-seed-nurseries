@@ -4,15 +4,16 @@ import copy
 import json
 import os
 from pathlib import Path
+import tempfile
 import unittest
-import uuid
 import zipfile
 import canonical_sdk_roles as roles
 
 class RoleControls(unittest.TestCase):
     def setUp(self):
-        base = Path(os.environ.get('BC_SDK_ROLE_TEST_OUTPUT', str(Path(__file__).resolve().parents[1]/'build/sdk-role-controls')))
-        self.directory = base/str(uuid.uuid4())
+        base = os.environ.get('BC_SDK_ROLE_TEST_OUTPUT')
+        if base is not None: Path(base).mkdir(parents=True, exist_ok=True)
+        self.directory = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='sdk-role-', dir=base)))
         self.staging = self.directory/'staged-jars'
         self.staging.mkdir(parents=True)
         self.peer = dict(coordinate='custom.local:peer:1', role='canonical_producer', repository='peer', mod_id='peer', artifact='peer.jar')
@@ -26,10 +27,30 @@ class RoleControls(unittest.TestCase):
             actual_declared_original_coordinates=['original:api:1'], canonical_staging=str(self.staging),
             declared_sdk_configuration_roles=[dict(configuration='nativeFixtureRuntimeOnly',coordinate='custom.local:peer:1'),dict(configuration='implementation',coordinate='original:api:1')],
             canonical_providers=[dict(self.peer,path=str(path),sha256=roles.sha(path.read_bytes()),source_metadata_sha256=roles.sha(metadata),commit='a'*40)])
+    def test_api_digest_and_semantics_share_one_read(self):
+        api = self.directory/'plain-api.jar'
+        with zipfile.ZipFile(api,'w') as artifact:
+            artifact.writestr('api.class',b'api')
+        self.spec['roles'][0].update(explicit_api_archive=True,sha256=roles.sha(api.read_bytes()))
+        self.binding['upstream_api_archives'] = [dict(coordinate='original:api:1',path=str(api))]
+        reads = []
+        def read(path):
+            path = Path(path)
+            if path == api:
+                reads.append(path)
+                if len(reads) != 1: return b'changed after first read'
+            return path.read_bytes()
+        roles.validate(self.binding,self.spec,read)
+        self.assertEqual(reads,[api])
+
     def test_source_role_extraction_includes_inherited_modules_and_files(self):
         source = (Path(__file__).resolve().parents[1]/'gradle/native-sdk-roles.gradle').read_text()
         self.assertEqual(2, source.count('allDependencies.findAll'))
         self.assertNotIn('.dependencies.findAll', source)
+        self.assertIn('fixture.implementationConfigurationName',source)
+        self.assertIn('fixture.compileOnlyConfigurationName',source)
+        self.assertIn('!dependency.artifacts.isEmpty()',source)
+        self.assertIn('artifact.classifier',source)
     def test_known_bumblezone_file_inherited_role_is_exact(self):
         root = Path(__file__).resolve().parents[1]
         expected = ['nativeFixtureRuntimeOnly|build/development-dependencies/bumblezone-mapped.jar',

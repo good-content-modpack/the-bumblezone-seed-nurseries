@@ -42,9 +42,15 @@ jobs:
           python3 good-content-modpack/.github/scripts/prepare-provider-jars.py
           --pack-root good-content-modpack --repository the-bumblezone-seed-nurseries
           --output native-ci/providers
+      - name: Choose this job's canonical attempt
+        id: canonical-attempt
+        shell: bash
+        run: printf 'id=%s\n' "$(python3 -c 'import uuid; print(uuid.uuid4())')" >> "$GITHUB_OUTPUT"
       - name: Verify repository
         working-directory: mod_source/the-bumblezone-seed-nurseries
-        run: ./gradlew --no-daemon --max-workers=2 --no-build-cache verifyFull
+        env:
+          CANONICAL_ATTEMPT: ${{ steps.canonical-attempt.outputs.id }}
+        run: ./gradlew --no-daemon --max-workers=2 --no-build-cache -PnativeGameTestAttemptId="$CANONICAL_ATTEMPT" verifyFull
       - name: Verify isolated nursery
         working-directory: mod_source/the-bumblezone-seed-nurseries
         run: ./gradlew --no-daemon --max-workers=2 --no-build-cache runNurseryGameTestServer
@@ -58,8 +64,16 @@ jobs:
             mod_source/the-bumblezone-seed-nurseries/build/test-results/
             mod_source/the-bumblezone-seed-nurseries/run-gametest/attempts/*/logs/
             mod_source/the-bumblezone-seed-nurseries/run-gametest/attempts/*/*proof.json
-            mod_source/the-bumblezone-seed-nurseries/.native-fixture-inputs/*/manifest.json
             mod_source/the-bumblezone-seed-nurseries/run-nursery-gametest/attempts/*/logs/
             native-ci/providers/providers.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Preserve this job's canonical input manifest
+        if: always() && steps.canonical-attempt.outputs.id != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: repository-canonical-input
+          path: mod_source/the-bumblezone-seed-nurseries/.native-fixture-inputs/${{ steps.canonical-attempt.outputs.id }}/manifest.json
+          include-hidden-files: true
           if-no-files-found: ignore
           retention-days: 14

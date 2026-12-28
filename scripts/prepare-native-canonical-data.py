@@ -9,6 +9,9 @@ import tomllib
 import uuid
 import native_glm as glm
 
+if not __debug__:
+    raise RuntimeError('Seed Nurseries contract checks require Python assertions; disable -O/PYTHONOPTIMIZE')
+
 REPO = Path(__file__).resolve().parents[1]
 SCOPE = REPO/'gradle/native-canonical-data-files.json'
 sha = lambda b: hashlib.sha256(b).hexdigest()
@@ -19,6 +22,9 @@ def git(root, *args):
 
 
 def checked_file(path):
+    path = Path(path).absolute()
+    if '..' in path.parts:
+        raise ValueError('Noncanonical input ancestry: ' + str(path))
     for parent in [path, *path.parents]:
         if parent.is_symlink():
             raise ValueError('Symlink input ancestry')
@@ -27,12 +33,26 @@ def checked_file(path):
     return path.read_bytes()
 
 
-def verify_sdk_roles(data):
+def project_sdk_roles(binding_bytes, binding_path):
     import canonical_sdk_roles
-    for path, digest in data['sdk_role_inputs'].items():
-        assert sha(checked_file(Path(path))) == digest, 'SDK role input changed: ' + path
-    binding = json.loads(checked_file(Path(data['sdk_bindings_path'])))
-    roles = canonical_sdk_roles.validate(binding, json.loads(checked_file(REPO/'gradle/native-sdk-roles.json')))
+    already_read = {str(binding_path.absolute()): binding_bytes}
+    def read(path):
+        path = Path(path).absolute()
+        key = str(path)
+        if key not in already_read:
+            already_read[key] = checked_file(path)
+        return already_read[key]
+    for name in ('gradle/native-sdk-roles.json', 'gradle/native-sdk-roles.gradle', 'gradle/native-canonical-providers.gradle',
+                 'scripts/canonical_sdk_roles.py', 'scripts/native_glm.py', 'scripts/prepare-native-canonical-data.py'):
+        read(REPO/name)
+    roles = canonical_sdk_roles.validate(json.loads(binding_bytes),json.loads(read(REPO/'gradle/native-sdk-roles.json')),read)
+    return roles, {path:sha(raw) for path,raw in already_read.items()}
+
+
+def verify_sdk_roles(data):
+    path = Path(data['sdk_bindings_path'])
+    roles, inputs = project_sdk_roles(checked_file(path),path)
+    assert inputs == data['sdk_role_inputs'], 'SDK role input digest, coverage or path changed'
     assert roles == data['sdk_role_binding'], 'SDK role projection changed'
 
 
@@ -99,20 +119,11 @@ if __name__ == '__main__':
         assert INDEX not in scope['resources'], 'Transformed policy is separate from byte-identical ordinary inputs'
         assert args.sdk_bindings_stdin, 'Owning preparation requires actual whole SDK role bindings'
         import sys
-        import canonical_sdk_roles
         binding_bytes = sys.stdin.buffer.read(4 * 1024 * 1024 + 1)
         assert 0 < len(binding_bytes) <= 4 * 1024 * 1024, 'Missing/oversize SDK role binding'
-        role_inputs = {}
-        def role_read(path):
-            path = Path(path).absolute()
-            raw = checked_file(path)
-            role_inputs[str(path)] = sha(raw)
-            return raw
-        for name in ('gradle/native-sdk-roles.json', 'gradle/native-sdk-roles.gradle', 'gradle/native-canonical-providers.gradle', 'scripts/canonical_sdk_roles.py', 'scripts/native_glm.py', 'scripts/prepare-native-canonical-data.py'):
-            role_read(REPO/name)
-        sdk_roles = canonical_sdk_roles.validate(json.loads(binding_bytes),
-            json.loads(role_read(REPO/'gradle/native-sdk-roles.json')), role_read)
         destination = REPO/'.native-fixture-inputs'/args.attempt
+        binding_path = destination/'sdk-bindings.json'
+        sdk_roles, role_inputs = project_sdk_roles(binding_bytes,binding_path)
         for p in [destination, *destination.parents]:
             assert not p.is_symlink(), 'Snapshot ancestry is a symlink'
         assert not destination.exists(), 'Never adopt an existing snapshot'
@@ -137,9 +148,7 @@ if __name__ == '__main__':
             context.append(dict(source=relative, blob=git(root, 'rev-parse', 'HEAD:'+relative), sha256=sha(raw)))
         assert git(root, 'rev-parse', 'HEAD') == head, 'Root HEAD changed during snapshot'
         destination.mkdir(parents=True, exist_ok=False)
-        binding_path = destination/'sdk-bindings.json'
         binding_path.write_bytes(binding_bytes)
-        role_inputs[str(binding_path)] = sha(binding_bytes)
         projection, transformed, parent_bytes = glm.verify(root, binding_path)
         pack = destination/'pack'
         original = destination/'canonical-parent/global_loot_modifiers.json'

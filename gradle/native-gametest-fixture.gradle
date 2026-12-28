@@ -1,11 +1,9 @@
 // Source-native fixture only; actual Forge RunConfig is authoritative, never JavaExec's premature root default.
 def runConfig = minecraft.runs.getByName('gameTestServer')
-def previousDirectory = project.file(runConfig.workingDirectory)
-def admittedId = project.findProperty('nativeGameTestAttemptId')
-def attemptDirectory = admittedId != null ? project.file('run-gametest/attempts/' + UUID.fromString(admittedId.toString())) :
-    previousDirectory.parentFile.name == 'attempts' ? previousDirectory : project.file('run-gametest/attempts/' + UUID.randomUUID())
+def attemptDirectory = project.ext.bcCanonicalGameTestDirectory
+if (project.file(runConfig.workingDirectory).absoluteFile != attemptDirectory.absoluteFile)
+    throw new GradleException('Native RunConfig differs from the canonical attempt before preparation')
 project.ext.nativeGameTestDirectory = attemptDirectory
-runConfig.workingDirectory(attemptDirectory)
 // Existing old directories are never deleted, moved, mutated or silently adopted as fresh evidence.
 afterEvaluate {
     tasks.matching { it.name in ['syncGameTestStructures', 'syncGameTestStructuresGameTest', 'prepareGametestStructures'] }.configureEach {
@@ -20,18 +18,6 @@ def actualDirectory = {
 }
 def fixtureSetup = { String action, File directory ->
     project.exec { commandLine('python3', '-B', project.file('scripts/prepare_native_fixture.py'), action, '--run', directory) }
-}
-def verifyDiagnostics = { String text ->
-    def failures = text.readLines().findAll { line ->
-        def blockEntity = line =~ /\[(net\.minecraft\.world\.level\.chunk\.LevelChunk|minecraft\/LevelChunk)\/?\]: (.*)$/
-        boolean failedBlockEntity = blockEntity.find() && (
-            blockEntity.group(2).startsWith('Tried to load a block entity for block ') && blockEntity.group(2).contains(' but failed at location ') ||
-            blockEntity.group(2).startsWith('Tried to load a DUMMY block entity @ ') && blockEntity.group(2).contains(' but found not block entity block '))
-        failedBlockEntity || line.contains('com.electronwill.nightconfig.core.io.ParsingException:') ||
-            line.contains('mokiyoki.enhancedanimals.GeneticAnimals.addAnimalsToVillages(GeneticAnimals.java:') ||
-            ['/ERROR]', '/FATAL]', '[ERROR]', '[FATAL]', 'Mixin apply failed', 'Could not decode GlobalLootModifier'].any { line.contains(it) }
-    }
-    if (failures) throw new GradleException('Unexpected native failed-operation diagnostics: ' + failures.take(8))
 }
 // FileWatcher can bypass Log4j. Retain and audit the actual child console as well.
 def nativeConsole = new File(attemptDirectory, 'native-console.log')
@@ -72,34 +58,21 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach { nativeTask ->
     }
     doLast {
         capture.stream.flush()
-        if (!nativeConsole.isFile() || nativeConsole.length() == 0) throw new GradleException('Missing native child console')
-        verifyDiagnostics(nativeConsole.text)
-        fixtureSetup('verify', actualDirectory())
-        def log = new File(actualDirectory(), 'logs/latest.log')
-        if (!log.isFile()) throw new GradleException('Missing actual native log: ' + log)
-        verifyDiagnostics(log.text)
-        def debugLog = new File(actualDirectory(), 'logs/debug.log')
-        if (!debugLog.isFile() || debugLog.length() == 0) throw new GradleException('Missing/empty actual native DEBUG log: ' + debugLog)
-        verifyDiagnostics(debugLog.text)
-        if (!log.text.contains('All 11 required tests passed') || !log.text.contains('11 GAME TESTS COMPLETE'))
-            throw new GradleException('Expected exactly 11 authored required native tests: ' + log)
+        def directory = actualDirectory()
+        fixtureSetup('verify', directory)
+        // One pass per actual file, including diagnostics and exact native IDs/counts.
+        project.exec { commandLine('python3', '-B', 'scripts/native_game_test_inventory.py', new File(directory, 'logs/latest.log'),
+                new File(directory, 'native-canonical-data-proof.json'), '--console', nativeConsole,
+                '--debug', new File(directory, 'logs/debug.log')) }
     }
 }
 tasks.register('verifyNativeGameTestFixtureGuard') {
     group = 'verification'
     doLast {
         actualDirectory()
-        project.exec { commandLine('python3', '-B', '-m', 'unittest', 'discover', '-s', 'scripts', '-p', 'test_prepare_native_fixture.py') }
-        verifyDiagnostics('[00:00:00] [main/INFO] normal native setup')
-        ['[00:00:00] [main/ERROR] synthetic guard input', '[00:00:00] [main/FATAL] synthetic guard input',
-         'com.electronwill.nightconfig.core.io.ParsingException: Invalid bare key: ["Variant',
-         '\tat TRANSFORMER/eanimod@0.11.12/mokiyoki.enhancedanimals.GeneticAnimals.addAnimalsToVillages(GeneticAnimals.java:177)',
-         '[00:00:00] [Server thread/WARN] [minecraft/LevelChunk]: Tried to load a block entity for block minecraft:chest but failed at location BlockPos{x=0,y=0,z=0}',
-         '[00:00:00] [Server thread/WARN] [net.minecraft.world.level.chunk.LevelChunk/]: Tried to load a DUMMY block entity @ BlockPos{x=0,y=0,z=0} but found not block entity block Block{minecraft:stone}',
-         '[21Oct2026 09:46:03.457] [main/WARN] [net.minecraftforge.common.loot.LootModifierManager/]: Could not decode GlobalLootModifier with json id thirst:add_loot_shipwreck_supply - error: Unknown registry key in ResourceKey[minecraft:root / forge:global_loot_modifier_serializers]: thirst:add_loot_table'].each { invalid ->
-            boolean rejected = false
-            try { verifyDiagnostics(invalid) } catch (GradleException expected) { rejected = true }
-            if (!rejected) throw new GradleException('Pure diagnostic guard failed to reject a failed native operation')
+        project.exec {
+            workingDir project.file('scripts')
+            commandLine('python3', '-B', '-m', 'unittest', 'test_prepare_native_fixture', 'test_native_game_test_inventory')
         }
         logger.lifecycle('Native fixture pure guard: actual RunConfig + complete flat/default-config setup + preserve-existing + strict ERROR/FATAL/failed-WARN/bare-operation negatives PASS')
     }

@@ -1,56 +1,86 @@
 package com.goodcontent.seednurseries;
+
+import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LevelAccessor;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.block.DoublePlantBlock;
-import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
 import net.minecraftforge.registries.ForgeRegistries;
-import java.util.*;
-/** A loot calculation alone never enters this boundary: the actual block drop call must spawn produce. */
+
+/** Only successful spawns of a specific native loot-consumer input can credit harvest. */
 public final class CultivarHarvestBoundary {
- private record Harvest(ServerLevel level,BlockPos position,CultivarDefinition cultivar,CultivarPlantings.Planting planting){}
- private static final class WildDrop {final ServerPlayer player;final BlockPos position;final String produce;boolean emitted;WildDrop(ServerPlayer player,BlockPos position,String produce){this.player=player;this.position=position.immutable();this.produce=produce;}}
- private static final ThreadLocal<Deque<Optional<Harvest>>> ACTIVE=ThreadLocal.withInitial(ArrayDeque::new);
- private static final ThreadLocal<Deque<Optional<WildDrop>>> WILD=ThreadLocal.withInitial(ArrayDeque::new);
- public static void begin(BlockState state,LevelAccessor world,BlockPos position){
-  begin(state,world,position,null);
- }
- public static void begin(BlockState state,LevelAccessor world,BlockPos position,Entity actor){
-  Harvest harvest=null;
-  WildDrop wild=null;
-  if(world instanceof ServerLevel level&&level.dimension()==Level.OVERWORLD){
-   var id=ForgeRegistries.BLOCKS.getKey(state.getBlock());
-   if(actor instanceof ServerPlayer player&&!(player instanceof net.minecraftforge.common.util.FakePlayer)&&id!=null){
-    String produce=WildCropForage.PRODUCE.get(id.toString());
-    if(produce!=null)wild=new WildDrop(player,position,produce);
-   }
-   BlockPos nativeAnchor=state.hasProperty(DoublePlantBlock.HALF)&&state.getValue(DoublePlantBlock.HALF)==DoubleBlockHalf.UPPER?position.below():position;
-   BlockPos anchor=com.goodcontent.seednurseries.api.CultivarAcquisition.aliasHarvestPosition(state,position).map(com.goodcontent.seednurseries.api.CultivarAcquisition.HarvestPosition::anchor).orElse(nativeAnchor);
-   BlockState base=anchor.equals(position)?state:level.getBlockState(anchor);
-   var cultivar=CultivarCatalog.byPlant(base.getBlock());var planting=CultivarPlantings.lookup(level,anchor,base);
-   if(cultivar!=null&&planting!=null&&CultivarLootModifier.isMature(base,cultivar.maturityRule()))harvest=new Harvest(level,anchor.immutable(),cultivar,planting);}
-  ACTIVE.get().push(Optional.ofNullable(harvest));
-  WILD.get().push(Optional.ofNullable(wild));
- }
- public static void end(){var stack=ACTIVE.get();if(!stack.isEmpty())stack.pop();if(stack.isEmpty())ACTIVE.remove();var wild=WILD.get();if(!wild.isEmpty())wild.pop();if(wild.isEmpty())WILD.remove();}
- public static void spawned(Level world,Entity entity){
-  if(!(entity instanceof ItemEntity item))return;
-  var wild=WILD.get();if(!wild.isEmpty()){
-   var observed=wild.peek().orElse(null);
-   if(observed!=null&&!observed.emitted&&world==observed.player.serverLevel()
-      &&observed.produce.equals(ForgeRegistries.ITEMS.getKey(item.getItem().getItem()).toString())){
-    observed.emitted=true;
-    net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new com.goodcontent.seednurseries.api.event.WildVegetableDropEvent(observed.player,observed.position));
-   }
-  }
-  var stack=ACTIVE.get();if(stack.isEmpty())return;
-  var harvest=stack.peek().orElse(null);if(harvest==null||world!=harvest.level())return;
-  String itemId=ForgeRegistries.ITEMS.getKey(item.getItem().getItem()).toString();
-  if(CultivarCatalog.produces(harvest.cultivar(),itemId))CultivarPlantings.harvested(harvest.level(),harvest.position(),harvest.planting());
- }
+    private record Harvest(BlockPos anchor, CultivarDefinition cultivar, CultivarPlantings.Planting planting) {}
+    private static final class WildDrop {
+        final ServerPlayer player;
+        final String produce;
+        boolean emitted;
+        WildDrop(ServerPlayer player, String produce) { this.player = player; this.produce = produce; }
+    }
+    private record Emission(ServerLevel level, BlockPos position, ItemStack stack, Harvest harvest, WildDrop wild) {}
+    private static final ThreadLocal<Emission> ACTIVE = new ThreadLocal<>();
+
+    private CultivarHarvestBoundary() {}
+
+    public static void emit(List<ItemStack> drops, Consumer<ItemStack> nativeDrop, BlockState state,
+                            LevelAccessor world, BlockPos position, Entity actor) {
+        if (!(world instanceof ServerLevel level) || level.dimension() != Level.OVERWORLD) {
+            drops.forEach(nativeDrop);
+            return;
+        }
+        var id = ForgeRegistries.BLOCKS.getKey(state.getBlock());
+        String wildProduce = id == null ? null : WildCropForage.PRODUCE.get(id.toString());
+        WildDrop wild = wildProduce != null && actor instanceof ServerPlayer player
+                && !(actor instanceof net.minecraftforge.common.util.FakePlayer) ? new WildDrop(player, wildProduce) : null;
+        var cultivar = id == null ? null : CultivarCatalog.byPlant(id.toString());
+        var anchor = cultivar == null ? null : CultivarPlantings.dropAnchor(level,position,state,actor);
+        var planting = anchor == null || !CultivarLootModifier.isMature(level,position,state,cultivar.maturityRule())
+                ? null : CultivarPlantings.lookupDrop(level,position,state,actor,anchor,cultivar);
+        Harvest harvest = planting == null ? null : new Harvest(anchor.immutable(),cultivar,planting);
+        if (harvest == null && wild == null) {
+            // A nested unrelated drop must not inherit an enclosing harvest frame.
+            Emission outer = ACTIVE.get();
+            if (outer != null) ACTIVE.remove();
+            try { drops.forEach(nativeDrop); }
+            finally { if (outer != null) ACTIVE.set(outer); }
+            return;
+        }
+        Emission outer = ACTIVE.get();
+        try {
+            for (ItemStack stack : drops) {
+                var own = new Emission(level,position.immutable(),stack,harvest,wild);
+                ACTIVE.set(own);
+                nativeDrop.accept(stack);
+            }
+        } finally {
+            // Preserve an outer drop frame during re-entrant processing, including exceptions.
+            if (outer == null) ACTIVE.remove(); else ACTIVE.set(outer);
+        }
+    }
+
+    public static boolean addNativeDrop(Level world, Entity entity) {
+        Emission emission = ACTIVE.get();
+        if (emission == null || world != emission.level() || !(entity instanceof ItemEntity item)
+                || item.getItem() != emission.stack()) return world.addFreshEntity(entity);
+
+        // Bind at the actual add call and clear exposure while synchronous listeners run.
+        ACTIVE.remove();
+        if (!world.addFreshEntity(entity)) return false;
+        var itemId = ForgeRegistries.ITEMS.getKey(item.getItem().getItem());
+        if (itemId == null) return true;
+        if (emission.wild() != null && !emission.wild().emitted && emission.wild().produce.equals(itemId.toString())) {
+            emission.wild().emitted = true;
+            net.minecraftforge.common.MinecraftForge.EVENT_BUS.post(new com.goodcontent.seednurseries.api.event.WildVegetableDropEvent(
+                    emission.wild().player,emission.position()));
+        }
+        var harvest = emission.harvest();
+        if (harvest != null && CultivarCatalog.produces(harvest.cultivar(),itemId.toString()))
+            CultivarPlantings.harvested(emission.level(),harvest.anchor(),harvest.planting());
+        return true;
+    }
 }

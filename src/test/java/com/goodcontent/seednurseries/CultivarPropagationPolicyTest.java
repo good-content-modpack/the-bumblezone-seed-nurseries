@@ -21,6 +21,22 @@ class CultivarPropagationPolicyTest {
         assertTrue(CultivarLootModifier.isAtMaximumAge(7, 7));
     }
 
+    @Test void tallTeaLowerHalfMaturesIndependentlyOfLeafColor() {
+        var lower = net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER;
+        var upper = net.minecraft.world.level.block.state.properties.DoubleBlockHalf.UPPER;
+        assertFalse(CultivarLootModifier.matureTea("farmersrespite:small_tea_bush", null));
+        assertFalse(CultivarLootModifier.matureTea("farmersrespite:tea_bush", null));
+        assertFalse(CultivarLootModifier.matureTea("farmersrespite:tea_bush", upper));
+        assertTrue(CultivarLootModifier.matureTea("farmersrespite:tea_bush", lower));
+    }
+
+    @Test void cocoaBeansAreProduceNotTheAuthorizedCutting() {
+        var cocoa = CultivarCatalog.byPlant("minecraft:cocoa");
+        assertTrue(EdiblePlantingBlocker.deniesPlacement(cocoa, "minecraft:cocoa_beans"));
+        assertFalse(EdiblePlantingBlocker.deniesPlacement(cocoa, "seed_nurseries:minecraft_cocoa_cutting"));
+        assertFalse(EdiblePlantingBlocker.deniesPlacement(null, "minecraft:cocoa_beans"));
+    }
+
     @Test void nurseryChoiceIsStablePerSeedDimensionAndSite() {
         ResourceLocation bumblezone = new ResourceLocation("the_bumblezone", "the_bumblezone");
         BlockPos first = new BlockPos(13, 78, -21);
@@ -50,6 +66,17 @@ class CultivarPropagationPolicyTest {
         assertFalse(FirethornEcologyPolicy.mayPlace(0, false), "Goety is optional");
         assertFalse(FirethornEcologyPolicy.mayPlace(1, true), "successful hostile planting is capped per chunk");
     }
+    @Test void firethornDoesNotCollapseCropChoicesToASingleResidue() {
+        var dimension = new ResourceLocation("the_bumblezone", "the_bumblezone");
+        var observed = new java.util.HashSet<Integer>();
+        for (int x = 0; x < 4096; x++) {
+            var pos = new BlockPos(x, 78, -21);
+            if (FirethornEcologyPolicy.shouldPlaceAtSite(913579L, dimension, pos))
+                observed.add(CultivarChunkFinalizer.siteSelectionIndex(913579L, dimension, pos, 12));
+        }
+        assertEquals(12, observed.size());
+    }
+
     @Test void immaturePlantsDoNotPropagateOutsideTheirOrigin() {
         assertEquals(0, CultivarLootModifier.seedCount(false, false, false, true, 0));
         assertEquals(1, CultivarLootModifier.seedCount(false, true, false, false, 2));

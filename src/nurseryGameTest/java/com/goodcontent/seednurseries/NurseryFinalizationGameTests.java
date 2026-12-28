@@ -67,14 +67,35 @@ public final class NurseryFinalizationGameTests {
         }
         blockEntity.load(original);
         helper.assertTrue(blockEntity.seedStack(4).getCount() == 4, "Reloading a valid saved seed restores normal rewards");
-        helper.assertTrue(CultivarFinalizationData.get(level).contains(chunk.getPos().toLong()), "Finalization must persist its chunk key");
+        var saved = new net.minecraft.nbt.CompoundTag();
+        CultivarChunkFinalizer.onChunkSave(new net.minecraftforge.event.level.ChunkDataEvent.Save(chunk, level, saved));
+        helper.assertTrue(saved.getBoolean(CultivarChunkFinalizer.FINALIZED_KEY), "Finalization must persist on the actual chunk");
+        var reloaded = replacementWithPollen(level, chunk, pollen, y);
+        CultivarChunkFinalizer.onChunkDataLoad(new net.minecraftforge.event.level.ChunkDataEvent.Load(
+                new net.minecraft.world.level.chunk.ImposterProtoChunk(reloaded, false), saved,
+                net.minecraft.world.level.chunk.ChunkStatus.ChunkType.LEVELCHUNK));
+        CultivarChunkFinalizer.onChunkLoad(new ChunkEvent.Load(reloaded, true));
+        helper.assertTrue(sites.stream().allMatch(pos -> reloaded.getBlockState(pos).isAir()),
+                "A restored marker on the exact chunk must block duplicate finalization");
+        var regenerated = replacementWithPollen(level, chunk, pollen, y);
+        CultivarChunkFinalizer.onChunkLoad(new ChunkEvent.Load(regenerated, true));
+        helper.assertTrue(sites.stream().filter(pos -> regenerated.getBlockState(pos).is(BumblezoneCultivars.LIVING_POLLEN_NURSERY.get()))
+                .toList().equals(nurseries), "A replacement without the marker must generate the same first 24 nurseries");
         CultivarChunkFinalizer.onChunkLoad(new ChunkEvent.Load(chunk, true));
         helper.assertTrue(sites.stream().filter(pos -> chunk.getBlockState(pos).is(BumblezoneCultivars.LIVING_POLLEN_NURSERY.get())).toList().equals(nurseries),
                 "Even a repeated new-chunk event must not add nurseries to the remaining 232 eligible sites");
         var overworldChunk = new LevelChunk(helper.getLevel(), new ChunkPos(100_001, 100_001));
         CultivarChunkFinalizer.onChunkLoad(new ChunkEvent.Load(overworldChunk, true));
-        helper.assertTrue(!CultivarFinalizationData.get(helper.getLevel()).contains(overworldChunk.getPos().toLong()),
-                "Other dimensions must not be finalized");
+        var overworldSave = new net.minecraft.nbt.CompoundTag();
+        CultivarChunkFinalizer.onChunkSave(new net.minecraftforge.event.level.ChunkDataEvent.Save(overworldChunk, helper.getLevel(), overworldSave));
+        helper.assertTrue(!overworldSave.contains(CultivarChunkFinalizer.FINALIZED_KEY), "Other dimensions must not be finalized");
         helper.succeed();
+    }
+
+    private static LevelChunk replacementWithPollen(net.minecraft.server.level.ServerLevel level, LevelChunk original, Block pollen, int y) {
+        var replacement = new LevelChunk(level, original.getPos());
+        for (int x = 0; x < 16; x++) for (int z = 0; z < 16; z++)
+            replacement.getSection(replacement.getSectionIndex(y)).setBlockState(x, y & 15, z, pollen.defaultBlockState());
+        return replacement;
     }
 }

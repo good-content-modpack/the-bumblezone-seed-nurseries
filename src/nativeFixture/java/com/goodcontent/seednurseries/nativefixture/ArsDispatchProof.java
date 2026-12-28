@@ -109,5 +109,8 @@ public final class ArsDispatchProof {
         if (!(loaded instanceof DungeonLootEnhancerModifier ars) || !bodyFields(ars, expectedBody))
             throw new IllegalStateException("Actual loaded Ars body differs from original successful decode");
     }
-    public static void end() { LEDGER.end(); OriginalCodecDispatchProof.end(); }
+    public static void end() {
+        try { LEDGER.end(); }
+        finally { OriginalCodecDispatchProof.end(); }
+    }
 }

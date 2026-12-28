@@ -1,6 +1,8 @@
 package com.goodcontent.seednurseries;
 
+import net.minecraft.world.item.BlockItem;
 import net.minecraftforge.event.entity.player.PlayerInteractEvent;
+import net.minecraftforge.eventbus.api.Event;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 
@@ -8,20 +10,19 @@ public final class EdiblePlantingBlocker {
     private EdiblePlantingBlocker() {}
     @SubscribeEvent
     public static void onUseBlock(PlayerInteractEvent.RightClickBlock event) {
-        var heldId = ForgeRegistries.ITEMS.getKey(event.getItemStack().getItem());
-        if (heldId == null) return;
-        for (CultivarDefinition cultivar : CultivarCatalog.ALL) {
-            // A flower item relocates an existing flower; only seed production is origin-gated.
-            if (cultivar.growthForm().equals("flower") || CultivarCatalog.isSeed(cultivar, heldId.toString())
-                    || !CultivarCatalog.produces(cultivar, heldId.toString())) continue;
-            var pos = event.getPos().relative(event.getFace());
-            for (String plantId : cultivar.plantBlocks()) {
-                var block = ForgeRegistries.BLOCKS.getValue(new net.minecraft.resources.ResourceLocation(plantId));
-                if (block != null && block.defaultBlockState().canSurvive(event.getLevel(), pos)) {
-                    event.setCanceled(true);
-                    return;
-                }
-            }
-        }
+        var item = event.getItemStack().getItem();
+        if (!(item instanceof BlockItem blockItem)) return;
+        var heldId = ForgeRegistries.ITEMS.getKey(item);
+        var plantId = ForgeRegistries.BLOCKS.getKey(blockItem.getBlock());
+        if (heldId == null || plantId == null) return;
+        // Check identity regardless of the default facing. In particular, cocoa can
+        // place against a side its default BlockState doesn't survive against.
+        if (deniesPlacement(CultivarCatalog.byPlant(plantId.toString()), heldId.toString())) event.setUseItem(Event.Result.DENY);
+    }
+
+    static boolean deniesPlacement(CultivarDefinition cultivar, String itemId) {
+        // Only the item's place action is denied; the target can still handle use (e.g. composting).
+        return cultivar != null && !cultivar.growthForm().equals("flower")
+                && !CultivarCatalog.isSeed(cultivar, itemId) && CultivarCatalog.produces(cultivar, itemId);
     }
 }

@@ -40,6 +40,13 @@ public final class CanonicalCompatProviderProof {
         require(Files.isRegularFile(path), "Missing canonical provider input");
         return path;
     }
+    static byte[] readReceipt(java.io.InputStream stream) throws java.io.IOException {
+        int limit = 64 * 1024;
+        byte[] bytes = stream.readNBytes(limit + 1);
+        require(bytes.length <= limit, "Oversize canonical provider receipt");
+        return bytes;
+    }
+
     public static JsonObject observe(MinecraftServer server) throws Exception {
         // StructureUtils imports packed SNBT with NbtUtils, not TagParser alone.
         // Binary-NBT-shaped palette compounds are silently discarded by that importer.
@@ -59,9 +66,9 @@ public final class CanonicalCompatProviderProof {
         require(server.overworld().getChunkSource().getGenerator() instanceof net.minecraft.world.level.levelgen.FlatLevelSource,
                 "Authored crop fixture requires actual flat isolation, not unrelated normal terrain generation");
         Path receipt = ordinary(Path.of(System.getProperty(PREFIX + "binding")));
-        byte[] bytes = Files.readAllBytes(receipt);
-        require(bytes.length <= 64 * 1024 && sha(bytes).equals(System.getProperty(PREFIX + "binding.sha256")),
-            "Canonical provider receipt changed");
+        byte[] bytes;
+        try (var stream = Files.newInputStream(receipt)) { bytes = readReceipt(stream); }
+        require(sha(bytes).equals(System.getProperty(PREFIX + "binding.sha256")), "Canonical provider receipt changed");
         var input = JsonParser.parseString(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)).getAsJsonObject();
         require("bc.crops.canonical_providers.v1".equals(input.get("schema").getAsString()) &&
             input.get("attempt").getAsString().equals(System.getProperty(PREFIX + "attempt")) &&

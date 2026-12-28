@@ -1,7 +1,6 @@
 // Explicit owner-native regression only. No canonical pack snapshot or custom provider closure.
 import java.nio.file.Files
 import java.nio.file.LinkOption
-import java.util.zip.ZipFile
 
 def fixture = sourceSets.create('nurseryGameTest')
 fixture.compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
@@ -10,10 +9,7 @@ configurations[fixture.implementationConfigurationName].extendsFrom(configuratio
 configurations[fixture.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly)
 
 def attempts = file('run-nursery-gametest/attempts').toPath().toAbsolutePath().normalize()
-for (def part = attempts; part != null; part = part.parent)
-    if (Files.isSymbolicLink(part)) throw new GradleException('Symlink nursery fixture ancestry: ' + part)
-Files.createDirectories(attempts)
-def directory = Files.createDirectory(attempts.resolve(UUID.randomUUID().toString())).toFile()
+def directory = attempts.resolve(UUID.randomUUID().toString()).toFile()
 def nativeRun = minecraft.runs.create('nurseryGameTestServer')
 nativeRun.parent(minecraft.runs.getByName('gameTestServer'))
 nativeRun.workingDirectory(directory)
@@ -27,8 +23,10 @@ nativeRun.mods.getByName(project.property('mod_id')).source(fixture)
 // fixture to owned replacement tags so absent third-party catalogues are not required SDKs.
 def prepare = tasks.register('prepareNurseryFixture') {
     doLast {
-        if (new File(directory, 'world').exists() || new File(directory, 'server.properties').exists())
-            throw new GradleException('Refusing to reuse prepared nursery world: ' + directory)
+        for (def part = attempts; part != null; part = part.parent)
+            if (Files.isSymbolicLink(part)) throw new GradleException('Symlink nursery fixture ancestry: ' + part)
+        Files.createDirectories(attempts)
+        Files.createDirectory(directory.toPath())
         new File(directory, 'eula.txt').text = 'eula=true\n'
         new File(directory, 'server.properties').text = '''level-name=world
 level-seed=0
@@ -47,13 +45,19 @@ tasks.matching { it.name.startsWith('prepareRunNurseryGameTestServer') }.configu
 tasks.register('verifyNurseryFixtureIsolation') {
     group = 'verification'
     description = 'Checks that nursery fixture classes/resources never enter production runtime/source archives.'
-    dependsOn('stageRuntimeJar', 'sourcesJar')
+    dependsOn('stageRuntimeJar', 'sourcesJar', fixture.classesTaskName)
     doLast {
-        [file('build/reobfJar/output.jar'), tasks.named('sourcesJar').get().archiveFile.get().asFile].each { archive ->
-            new ZipFile(archive).withCloseable { zip ->
-                if (zip.entries().any { it.name.contains('NurseryFinalizationGameTests') || it.name == 'nursery-profile.txt' })
-                    throw new GradleException('Nursery fixture leaked into production archive: ' + archive)
-            }
+        def main = sourceSets.main
+        def paths = { inputs -> inputs.collect { it.absolutePath }.join(File.pathSeparator) }
+        project.exec {
+            commandLine 'python3', '-B', 'scripts/check-nursery-fixture-archive.py',
+                layout.buildDirectory.file('reobfJar/output.jar').get().asFile,
+                paths(fixture.output.classesDirs.files + fixture.output.resourcesDir), paths([main.output.resourcesDir])
+        }
+        project.exec {
+            commandLine 'python3', '-B', 'scripts/check-nursery-fixture-archive.py',
+                tasks.named('sourcesJar').get().archiveFile.get().asFile,
+                paths(fixture.allSource.srcDirs), paths(main.allSource.srcDirs)
         }
         logger.lifecycle('Nursery nonshipping runtime/source archive isolation PASS')
     }

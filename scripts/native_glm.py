@@ -124,6 +124,8 @@ def verify(root, bindings):
         overrides.remove(relic)
     require(overrides - {INDEX} == {n for n in scope['resources'] if '/loot_modifiers/' in n} <= set(paths),
             'Unreviewed or missing canonical overrides')
+    require({paths[name] for name in overrides if name != INDEX} <= set(selected),
+            'Reviewed canonical override is missing its selected SDK declaration')
     rows = []
     for mid in selected:
         name = resource(mid)

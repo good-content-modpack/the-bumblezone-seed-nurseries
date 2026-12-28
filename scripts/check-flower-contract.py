@@ -7,6 +7,38 @@ from pathlib import Path
 import tomllib
 from zipfile import ZipFile
 
+if not __debug__:
+    raise RuntimeError('Seed Nurseries contract checks require Python assertions; disable -O/PYTHONOPTIMIZE')
+
+
+# The raw pinned Tinker Things modifier ends with a literal filename after its JSON.
+# Its reviewed non-flower output is not a license to skip another broken recipe.
+REVIEWED_MALFORMED_RECIPES = {
+    ('Tinker-Things-1.20.1-1.3.4.jar', 'data/tinkers_things/recipes/blowpipe/modifier/tipped_1.json'):
+        '374a111aa7062757fd26632d70990a2ddfcf6e484d6a6409a4db79f94485ef72',
+}
+
+
+def decode_recipe(owner, name, raw):
+    try:
+        recipe = json.loads(raw)
+    except (ValueError, UnicodeError) as failure:
+        expected = REVIEWED_MALFORMED_RECIPES.get((owner, name))
+        if expected is not None and hashlib.sha256(raw).hexdigest() == expected:
+            return None
+        raise ValueError(f'Invalid native JSON recipe {owner}!/{name}') from failure
+    if type(recipe) is not dict:
+        raise ValueError(f'Native recipe is not an object: {owner}!/{name}')
+    return recipe
+
+
+def exact_infuser_exchange(recipe):
+    return (set(recipe) == {'type', 'ingredient', 'result', 'cookingTime'}
+            and recipe['type'] == 'goety:cursed_infuser_recipes'
+            and recipe['ingredient'] == {'item': 'minecraft:spore_blossom'}
+            and recipe['result'] == 'goety:corpse_blossom'
+            and type(recipe['cookingTime']) is int and recipe['cookingTime'] > 0)
+
 
 def check(pack, cache):
     root = Path(__file__).resolve().parents[1]
@@ -61,10 +93,9 @@ def check(pack, cache):
                         assert tag_id not in {'minecraft:flowers', 'minecraft:small_flowers', 'minecraft:tall_flowers'}, name
                     tags.setdefault(tag_id, []).extend(data.get('values', []))
                 if '/recipes/' in name and name.endswith('.json'):
-                    try:
-                        recipes.append((name, json.loads(archive.read(name))))
-                    except (ValueError, UnicodeError):
-                        pass  # Non-JSON custom loaders are not native JSON recipes.
+                    recipe = decode_recipe(pin['filename'], name, archive.read(name))
+                    if recipe is not None:
+                        recipes.append((name, recipe))
     def resolve(tag_id, seen):
         assert tag_id not in seen, 'recursive native flower tag: ' + tag_id
         result = set()
@@ -104,7 +135,7 @@ def check(pack, cache):
         if kind in {'minecraft:crafting_shaped', 'minecraft:crafting_shapeless'}:
             continue  # FlowerCraftingMixin gates net creation before matching succeeds.
         if kind == 'goety:cursed_infuser_recipes' and flower_outputs == {'goety:corpse_blossom'}:
-            assert recipe['ingredient'] == {'item': 'minecraft:spore_blossom'}, name
+            assert exact_infuser_exchange(recipe), 'Not the reviewed one-for-one flower conversion: ' + name
             continue  # One existing flower converted to one existing flower: no multiplication.
         raise AssertionError('Flower-producing recipe needs an explicit owning dimension policy: ' + name)
 

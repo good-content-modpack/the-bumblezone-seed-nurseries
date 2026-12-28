@@ -1,8 +1,12 @@
 package com.goodcontent.seednurseries;
 
 import com.goodcontent.seednurseries.internal.RootminEcologyAccess;
+import java.util.Collections;
+import java.util.Map;
 import java.util.UUID;
+import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.entity.Entity;
@@ -10,8 +14,11 @@ import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraftforge.event.entity.EntityJoinLevelEvent;
+import net.minecraftforge.event.entity.living.MobSpawnEvent;
+import net.minecraftforge.eventbus.api.EventPriority;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.registries.ForgeRegistries;
 
@@ -22,11 +29,21 @@ public final class RootminEcologyHandler {
     private static final String PROFILE_KEY = "seed_nurseries_rootmin_profile";
     private static final UUID SPEED_MODIFIER_ID = UUID.fromString("8f882638-4123-4cc4-a5f3-338ef871c81b");
 
+    private static final Map<Entity, ResourceKey<Level>> FRESH = Collections.synchronizedMap(new WeakHashMap<>());
     private RootminEcologyHandler() {}
 
-    @SubscribeEvent
+    @SubscribeEvent(priority = EventPriority.LOWEST)
+    public static void onFinalizeSpawn(MobSpawnEvent.FinalizeSpawn event) {
+        var level = event.getLevel().getLevel();
+        if (BUMBLEZONE.equals(level.dimension().location())
+                && ROOTMIN.equals(ForgeRegistries.ENTITY_TYPES.getKey(event.getEntity().getType())))
+            FRESH.put(event.getEntity(), level.dimension());
+    }
+
+    @SubscribeEvent(priority = EventPriority.LOWEST, receiveCanceled = true)
     public static void onEntityJoin(EntityJoinLevelEvent event) {
-        if (!(event.getLevel() instanceof ServerLevel level) || event.loadedFromDisk()) return;
+        var spawnLevel = FRESH.remove(event.getEntity());
+        if (!(event.getLevel() instanceof ServerLevel level) || spawnLevel != level.dimension() || event.loadedFromDisk() || event.isCanceled()) return;
         if (!BUMBLEZONE.equals(level.dimension().location())) return;
 
         Entity entity = event.getEntity();

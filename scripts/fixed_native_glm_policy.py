@@ -148,10 +148,16 @@ def validate_model(policy):
     selected = [r['id'] for r in rows if r['decision'] == IN]
     require(len(selected) == 72 and selected == policy['proposed_ordered_in_domain_ids'], 'Mandatory72 drop/extra/reorder')
     raw = policy['raw_sdk_ids']
-    require(len(raw) == len(set(raw)) == 77 and set(raw) == {r['id'] for r in policy['raw_sdk_rows']}, 'Raw77 closure drift')
+    observed = [r['id'] for r in policy['raw_sdk_rows']]
+    require(len(raw) == len(set(raw)) == len(observed) == 77 and set(raw) == set(observed), 'Raw77 closure drift')
     exclusions = [r['id'] for r in policy['every_raw_sdk_id_excluded_by_root']]
     require(len(exclusions) == 5 and set(exclusions) == set(raw)-set(ids), 'Raw five Root exclusions changed/reintroduced')
-    require(len(policy['selected_sdk_parent_hashes']) == 53, 'Fixed53 selected archive graph drift')
+    parents = policy['selected_sdk_parent_hashes']
+    origins = [p['origin'] for p in parents]
+    require(len(parents) == len(set(origins)) == 53, 'Fixed53 selected archive graph drift')
+    declared_origins = {r['owner'] for r in policy['raw_sdk_rows'] if r['owner'] != policy['own_source_index']['path']}
+    indexed_origins = {p['origin'] for p in parents if p['index_sha256'] is not None}
+    require(declared_origins == indexed_origins, 'Fixed SDK index owners differ from exact selected origins')
     for r in rows:
         if r['decision'] == IN:
             require(r['effective_selected_definition'] is not None and r['primary_codec'], 'In-scope missing definition/codec cannot be dropped')
@@ -169,9 +175,9 @@ def verify(root, archives, policy=None):
     try:
         parent = inputs.path(policy['canonical_parent']['path']).read_bytes()
         require(sha(parent) == policy['canonical_parent']['sha256'], 'Canonical Root parent changed; review required')
-        actual_definitions = {p.relative_to(inputs.root).as_posix(): sha(p.read_bytes())
-            for p in sorted((inputs.root/'kubejs/data').glob('*/loot_modifiers/**/*.json'))
-            if p.relative_to(inputs.root).as_posix() != 'kubejs/'+INDEX}
+        paths = [p.relative_to(inputs.root).as_posix() for p in sorted((inputs.root/'kubejs/data').glob('*/loot_modifiers/**/*.json'))]
+        actual_definitions = {relative: sha(inputs.path('root://' + relative).read_bytes())
+            for relative in paths if relative != 'kubejs/'+INDEX}
         require(actual_definitions == policy['canonical_definition_inputs'],
             'New/missing/changed canonical definition requires reviewed ownership, even when not raw-indexed')
         canonical = json.loads(parent)

@@ -30,7 +30,7 @@ def validate(binding, spec, read=lambda p: ordinary(p).read_bytes()):
         raise ValueError('Declared SDK file dependency role differs')
     locations = binding['declared_sdk_configuration_roles']
     keys = [(r['configuration'], r['coordinate']) for r in locations]
-    allowed_configs = {'implementation', 'runtimeOnly', 'nativeFixtureRuntimeOnly'} | set(spec.get('extra_declaration_configurations', []))
+    allowed_configs = {'implementation', 'runtimeOnly', 'nativeFixtureImplementation', 'nativeFixtureCompileOnly', 'nativeFixtureRuntimeOnly'} | set(spec.get('extra_declaration_configurations', []))
     if len(keys) != len(set(keys)) or sorted({r['coordinate'] for r in locations}) != actual or any(r['configuration'] not in allowed_configs for r in locations):
         raise ValueError('SDK configuration role coverage/duplicates differ')
     originals = sorted(r['coordinate'] for r in spec['roles'] if r['role'] != 'canonical_producer')
@@ -89,9 +89,12 @@ def validate(binding, spec, read=lambda p: ordinary(p).read_bytes()):
         raise ValueError('Explicit upstream API archive role differs')
     for api in expected_apis:
         matches = [x for x in apis if x['coordinate'] == api['coordinate']]
-        if len(matches) != 1 or sha(read(matches[0]['path'])) != api['sha256']:
+        if len(matches) != 1:
+            raise ValueError('Duplicate/missing explicit upstream API archive')
+        raw = read(matches[0]['path'])
+        if sha(raw) != api['sha256']:
             raise ValueError('Explicit upstream API archive digest differs')
-        with zipfile.ZipFile(io.BytesIO(read(matches[0]['path']))) as archive:
+        with zipfile.ZipFile(io.BytesIO(raw)) as archive:
             if any(re.fullmatch(r'data/[^/]+/loot_modifiers/global_loot_modifiers.json', n) for n in archive.namelist()):
                 raise ValueError('API unexpectedly contributes GLM content')
     return dict(actual_declared_sdk_coordinates=actual, actual_declared_original_coordinates=originals,

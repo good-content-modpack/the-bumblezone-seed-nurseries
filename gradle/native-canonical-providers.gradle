@@ -43,10 +43,20 @@ def providersRequired = [
     [mod_id: 'midgard', artifact: 'midgard-fork-overworld-biomes-1.3.1.jar', repository: 'midgard-fork-overworld-biomes', notation: 'goodcontent.local.crops:midgard-fork-overworld-biomes:1.3.1']
 ]
 if (binding.present) {
-    repositories.flatDir {
-        name = 'canonicalCropsProviders'
-        dirs(binding.get())
-        content { includeGroup('goodcontent.local.crops') }
+    repositories.exclusiveContent {
+        forRepository {
+            repositories.flatDir {
+                name = 'canonicalCropsProviders'
+                dirs(binding.get())
+            }
+        }
+        filter {
+            providersRequired.each { row ->
+                def parts = row.notation.split(':')
+                // Only original GAVs are exclusive; Forge's mapped coordinates still use its remap repository.
+                includeVersion(parts[0],parts[1],parts[2])
+            }
+        }
     }
     providersRequired.each { row -> dependencies.add(fixture.runtimeOnlyConfigurationName, fg.deobf(row.notation)) }
 }
@@ -89,9 +99,14 @@ project.ext.bcCanonicalProviderRows = {
                 properties.load(new ByteArrayInputStream(metadata))
                 if (properties.getProperty('schema') != 'bc.custom_mod_source.v1')
                     throw new GradleException('Canonical provider source schema differs: ' + path)
-                def toml = zip.getInputStream(zip.getEntry('META-INF/mods.toml')).withCloseable { it.getText('UTF-8') }
-                if (!(toml =~ /modId\s*=\s*"${row.mod_id}"/).find())
-                    throw new GradleException('Canonical provider mod identity differs: ' + path)
+                def modToml = zip.getEntry('META-INF/mods.toml')
+                if (modToml == null) throw new GradleException('Canonical provider mod metadata missing: ' + path)
+                byte[] toml = zip.getInputStream(modToml).withCloseable { it.readNBytes(262145) }
+                if (toml.length > 262144) throw new GradleException('Canonical provider metadata exceeds bound: ' + path)
+                project.exec {
+                    standardInput = new ByteArrayInputStream(toml)
+                    commandLine 'python3', '-B', 'scripts/native_provider_policy.py', row.mod_id
+                }
             }
             def props = new Properties()
             props.load(new ByteArrayInputStream(metadata))
@@ -113,12 +128,18 @@ tasks.matching { it.name == 'runGameTestServer' }.configureEach {
         systemProperty('bc.crops.providers.binding.sha256', sha(bytes))
     }
     doLast {
-        def proof = new groovy.json.JsonSlurper().parse(new File(nativeRun.workingDirectory, 'native-canonical-data-proof.json'))
-        if (proof.canonicalProviders?.schema != 'bc.crops.canonical_providers.v1' ||
-            proof.canonicalProviders?.treasureUrnStatelessRepairObserved != true ||
-            proof.canonicalProviders?.originalGlobalHasBlockEntityPreserved != true ||
-            proof.canonicalProviders?.actualLookupRetainsSyntheticMarker != true ||
-            proof.canonicalProviders?.providers?.collect { it.mod_id } != providersRequired.collect { it.mod_id })
-            throw new GradleException('Missing actual canonical-provider/treasure-urn native observation')
+        def parser = new groovy.json.JsonSlurper()
+        def proof = parser.parse(new File(nativeRun.workingDirectory, 'native-canonical-data-proof.json'))
+        byte[] launchBytes = Files.readAllBytes(ordinary(receipt))
+        def launch = parser.parseText(new String(launchBytes,'UTF-8'))
+        def observed = proof.canonicalProviders
+        def expectedRows = launch.providers.collect { row -> row + [loadedSourceMetadataMatches: true] }
+        if (launch.schema != 'bc.crops.canonical_providers.v1' || launch.attempt != token || proof.attempt != token ||
+            launch.providers != project.ext.bcCanonicalProviderRows() ||
+            observed?.schema != launch.schema || observed?.attempt != token || observed?.bindingSha256 != sha(launchBytes) ||
+            observed?.treasureUrnStatelessRepairObserved != true ||
+            observed?.originalGlobalHasBlockEntityPreserved != true ||
+            observed?.actualLookupRetainsSyntheticMarker != true || observed?.providers != expectedRows)
+            throw new GradleException('Missing or cross-attempt canonical-provider/treasure-urn native observation')
     }
 }

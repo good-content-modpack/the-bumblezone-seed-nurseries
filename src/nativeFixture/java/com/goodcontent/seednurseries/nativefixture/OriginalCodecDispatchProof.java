@@ -54,13 +54,13 @@ public final class OriginalCodecDispatchProof {
             Object body = result == null ? null : result.result().orElse(null);
             LEDGER.returned(ops == JsonOps.INSTANCE,
                 result != null && result.error().isEmpty() && body instanceof IGlobalLootModifier,
-                digest(input), body == null ? null : body.getClass().getName());
+                digest(input), body);
         } catch (Exception error) { LEDGER.fail("ROOT_OBSERVER"); }
     }
     public static void after(ResourceLocation row) { LEDGER.after(row.toString()); }
     public static void requireLoaded(int ordinal, ResourceLocation id, ResourceLocation codec,
             JsonElement canonicalInput, IGlobalLootModifier loaded) throws Exception {
-        LEDGER.requireLoaded(ordinal, id.toString(), codec.toString(), digest(canonicalInput), loaded.getClass().getName());
+        LEDGER.requireLoaded(ordinal, id.toString(), codec.toString(), digest(canonicalInput), loaded);
     }
     public static void end() { LEDGER.end(); }
 }

@@ -9,17 +9,28 @@ base { archivesName.set(property("artifact_name") as String) }
 java { toolchain.languageVersion.set(JavaLanguageVersion.of(17)); withSourcesJar() }
 val nurseryRegression = providers.gradleProperty("nurseryRegression").orNull == "true" ||
     gradle.startParameter.taskNames.any { it.substringAfterLast(':') in setOf("runNurseryGameTestServer", "verifyNurseryFixtureIsolation") }
-require(!nurseryRegression || gradle.startParameter.taskNames.none {
-    it.substringAfterLast(':') in setOf("verifyFull", "runGameTestServer", "prepareRunGameTestServer")
-}) { "Nursery isolation cannot replace the default full canonical native profile" }
+gradle.taskGraph.whenReady {
+    val canonical = allTasks.any { task -> task.project == project && (
+        task.name in setOf("verifyFast", "verifyFull", "runGameTestServer", "syncGameTestStructures",
+            "syncGameTestStructuresGameTest", "prepareGametestStructures") || task.name.startsWith("prepareRunGameTestServer")) }
+    require(!nurseryRegression || !canonical) { "Nursery isolation cannot replace canonical native or fast verification" }
+}
 // Native worlds are retained, never recycled or placed beneath Gradle's cleanable build tree.
 val gameTestAttempts = project.file("run-gametest/attempts").toPath()
-require(!Files.isSymbolicLink(gameTestAttempts) && !Files.isSymbolicLink(gameTestAttempts.parent)) { "GameTest attempt ancestry must not be a symlink" }
-Files.createDirectories(gameTestAttempts)
-val gameTestAttemptId = providers.gradleProperty("nativeGameTestAttemptId").orNull?.let { UUID.fromString(it).toString() }
-    ?: UUID.randomUUID().toString()
-val gameTestAttempt = Files.createDirectory(gameTestAttempts.resolve(gameTestAttemptId)).toFile()
-logger.lifecycle("Native GameTest fresh attempt admitted: ${gameTestAttempt.absolutePath}; existing world=false")
+val gameTestAttemptId = providers.gradleProperty("nativeGameTestAttemptId").orNull?.let {
+    require(UUID.fromString(it).toString() == it) { "Noncanonical native GameTest attempt UUID" }
+    it
+} ?: UUID.randomUUID().toString()
+val gameTestAttempt = gameTestAttempts.resolve(gameTestAttemptId).toFile()
+extra["bcCanonicalGameTestDirectory"] = gameTestAttempt
+val claimCanonicalGameTestAttempt by tasks.registering {
+    doLast {
+        require(generateSequence(gameTestAttempts) { it.parent }.none { Files.isSymbolicLink(it) }) { "GameTest attempt ancestry must not be a symlink" }
+        Files.createDirectories(gameTestAttempts)
+        Files.createDirectory(gameTestAttempt.toPath())
+        logger.lifecycle("Native GameTest fresh attempt admitted: ${gameTestAttempt.absolutePath}; existing world=false")
+    }
+}
 minecraft {
     mappings("official", property("minecraft_version") as String)
     copyIdeResources = true
@@ -56,8 +67,12 @@ tasks.processResources {
 mixin { add(sourceSets.main.get(), "seed_nurseries.refmap.json"); config("seed_nurseries.mixins.json") }
 
 val syncGameTestStructures by tasks.registering(Copy::class) { from("src/main/resources/gameteststructures"); into(gameTestAttempt.resolve("gameteststructures")) }
+tasks.matching { it.name in setOf("syncGameTestStructures", "syncGameTestStructuresGameTest", "prepareGametestStructures") }.configureEach {
+    dependsOn(claimCanonicalGameTestAttempt)
+}
 tasks.matching { it.name.startsWith("prepareRunGameTestServer") }.configureEach { dependsOn(syncGameTestStructures) }
 tasks.matching { it.name == "runGameTestServer" }.configureEach {
+    dependsOn(claimCanonicalGameTestAttempt)
     doFirst {
         val actual = file(minecraft.runs.getByName("gameTestServer").workingDirectory)
         require(actual.canonicalFile == gameTestAttempt.canonicalFile) { "Native GameTest working-directory drift: $actual" }

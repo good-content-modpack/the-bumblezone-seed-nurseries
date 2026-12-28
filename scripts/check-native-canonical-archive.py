@@ -12,6 +12,8 @@ def check(path):
     scoped = set(json.loads(SCOPE.read_text())['resources'])
     with zipfile.ZipFile(path) as z:
         names = z.namelist()
+        if len(names) != len(set(names)):
+            raise ValueError('Duplicate shipping archive entry')
         forbidden = [n for n in names if '/nativefixture/' in n or '.native-fixture-inputs/' in n
                      or n in ('bc_crops_canonical_source_scope.json', 'bc_crops_native_glm_policy.json', 'bc_crops_native_canonical.mixins.json') or n in scoped]
         index = 'data/forge/loot_modifiers/global_loot_modifiers.json'

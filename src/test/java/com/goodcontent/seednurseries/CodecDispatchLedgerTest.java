@@ -8,6 +8,7 @@ import static org.junit.jupiter.api.Assertions.*;
 
 public final class CodecDispatchLedgerTest {
     private static final String HASH = "0".repeat(64);
+    private static final List<Object> BODIES = IntStream.range(0,73).mapToObj(i -> new Object()).toList();
     private static List<String> ids(int size) { return IntStream.range(0, size).mapToObj(i -> "test:row_" + i).toList(); }
     private static CodecDispatchLedger complete(int size, String fault) {
         var ledger = new CodecDispatchLedger(); ledger.begin(ids(size));
@@ -19,7 +20,7 @@ public final class CodecDispatchLedgerTest {
             if (first && fault.equals("duplicate-selection")) ledger.selected(true, true, "test:codec");
             if (!(first && fault.equals("missing-root")))
                 ledger.returned(!(first && fault.equals("wrong-root")), !(first && fault.equals("partial-root")),
-                    first && fault.equals("changed-input") ? "1".repeat(64) : HASH, "example.Body");
+                    first && fault.equals("changed-input") ? "1".repeat(64) : HASH, BODIES.get(i));
             ledger.after("test:row_" + i);
         }
         return ledger;
@@ -27,7 +28,7 @@ public final class CodecDispatchLedgerTest {
     @Test public void everyOriginalRowMustProveSelectionInputAndBodyForBothDeclaredScopes() {
         for (int size : List.of(16, 71, 72, 73)) {
             var ledger = complete(size, "none");
-            for (int i = 0; i < size; i++) ledger.requireLoaded(i, "test:row_" + i, "test:codec", HASH, "example.Body");
+            for (int i = 0; i < size; i++) ledger.requireLoaded(i, "test:row_" + i, "test:codec", HASH, BODIES.get(i));
             ledger.end(); assertFalse(ledger.active());
         }
     }
@@ -35,16 +36,18 @@ public final class CodecDispatchLedgerTest {
         for (String fault : List.of("missing-selection", "wrong-selection", "partial-selection", "duplicate-selection",
                 "missing-root", "wrong-root", "partial-root", "changed-input")) {
             var ledger = complete(16, fault);
-            assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:codec", HASH, "example.Body"), fault);
+            assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:codec", HASH, BODIES.get(0)), fault);
             ledger.end();
         }
     }
     @Test public void loadedBodyOrdinalKeyAndCanonicalInputMustMatchOriginalWitness() {
         var ledger = complete(16, "none");
-        assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_1", "test:codec", HASH, "example.Body"));
-        assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:wrong", HASH, "example.Body"));
-        assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:codec", "1".repeat(64), "example.Body"));
+        assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_1", "test:codec", HASH, BODIES.get(0)));
+        assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:wrong", HASH, BODIES.get(0)));
+        assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:codec", "1".repeat(64), BODIES.get(0)));
         assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:codec", HASH, "wrong.Body"));
+        assertSame(BODIES.get(0).getClass(),BODIES.get(1).getClass());
+        assertThrows(IllegalStateException.class, () -> ledger.requireLoaded(0, "test:row_0", "test:codec", HASH, BODIES.get(1)));
         ledger.end();
     }
     @Test public void unfinishedReorderedOverlappingAndOverflowAppliesFailClosed() {
