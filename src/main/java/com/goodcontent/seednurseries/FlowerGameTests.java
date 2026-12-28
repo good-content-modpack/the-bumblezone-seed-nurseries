@@ -44,7 +44,8 @@ public final class FlowerGameTests {
             player.setItemInHand(hand, flower);
             var event = new PlayerInteractEvent.RightClickBlock(player, hand, pos.below(), hit);
             EdiblePlantingBlocker.onUseBlock(event);
-            helper.assertTrue(!event.isCanceled(), "Flower hit crop planting blocker: " + hand);
+            helper.assertTrue(!event.isCanceled() && event.getUseItem() == net.minecraftforge.eventbus.api.Event.Result.DEFAULT,
+                    "Flower hit crop planting blocker: " + hand);
         }
         for (int cycle = 0; cycle < 20; cycle++) {
             player.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.DANDELION));
@@ -96,7 +97,10 @@ public final class FlowerGameTests {
                         && matching.stream().anyMatch(c -> c.id().equals("carrot") && !c.growthForm().equals("flower")
                             && !c.seedItem().equals(heldId.toString())), "Food crop fixture lacks expected native held item/catalogue: " + diagnostic);
                 helper.assertTrue(nativeSurvival, "Food crop fixture native planting precondition unsatisfied: " + diagnostic);
-                helper.assertTrue(cropEvent.isCanceled(), "Flower exemption weakened food crop policy");
+                helper.assertTrue(!cropEvent.isCanceled()
+                        && cropEvent.getUseBlock() == net.minecraftforge.eventbus.api.Event.Result.DEFAULT
+                        && cropEvent.getUseItem() == net.minecraftforge.eventbus.api.Event.Result.DENY,
+                        "Food crop placement must be denied without blocking interaction with the target");
                 // Same lamp, target, held item and observed native light; only soil changes.
                 level.setBlockAndUpdate(target.below(), Blocks.DIRT.defaultBlockState());
                 var dirtEvent = new PlayerInteractEvent.RightClickBlock(player, InteractionHand.MAIN_HAND, pos.below(), hit);
@@ -112,7 +116,10 @@ public final class FlowerGameTests {
                         && dirtBrightness >= 8 && dirtBrightness == diagnostic.get("raw_brightness").getAsInt(), "DIRT negative did not retain actual native illumination: " + negative);
                 helper.assertTrue(heldId.equals(ForgeRegistries.ITEMS.getKey(dirtEvent.getItemStack().getItem())), "DIRT negative held item drift");
                 helper.assertTrue(!dirtSurvival, "DIRT negative unexpectedly permits native carrot survival: " + negative);
-                helper.assertTrue(!dirtEvent.isCanceled(), "Conditional crop blocker canceled a native-unsurvivable DIRT target: " + negative);
+                helper.assertTrue(!dirtEvent.isCanceled()
+                        && dirtEvent.getUseBlock() == net.minecraftforge.eventbus.api.Event.Result.DEFAULT
+                        && dirtEvent.getUseItem() == net.minecraftforge.eventbus.api.Event.Result.DENY,
+                        "Placement policy must follow item identity even over dirt: " + negative);
             }).thenSucceed();
     }
 

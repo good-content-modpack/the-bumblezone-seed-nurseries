@@ -210,8 +210,15 @@ class CanonicalControls(unittest.TestCase):
         self.assertNotIn('getChunk(', source)
         self.assertNotIn('kubejs', script.lower())
         existing = (ROOT/'gradle/native-gametest-fixture.gradle').read_text()
-        self.assertIn('All 11 required tests passed', existing)
-        self.assertIn('11 GAME TESTS COMPLETE', existing)
+        self.assertIn("'scripts/native_game_test_inventory.py', new File(directory, 'logs/latest.log')", existing)
+        inventory = load('native_game_test_inventory')
+        names = sorted(inventory.EXPECTED)
+        self.assertEqual(11, len(names))
+        summary = '11 GAME TESTS COMPLETE\nAll 11 required tests passed\n'
+        inventory.verify(summary, names)
+        for bad in (summary.splitlines()[0], summary.splitlines()[1], summary.replace('11', '10'), summary * 2):
+            with self.assertRaises(ValueError):
+                inventory.verify(bad, names)
 
 
 class RootDataOwnerControls(unittest.TestCase):
